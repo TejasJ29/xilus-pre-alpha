@@ -1,6 +1,7 @@
 // Starts the local server: node packages/server/src/main.ts
 import { randomBytes } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { AgentAdapter } from "../../core/src/agents/adapter.ts";
@@ -14,6 +15,7 @@ import { createLeadChatRunner } from "../../core/src/chat/lead-chat.ts";
 import { PLAN_MODELS, type PlanModel } from "../../core/src/plan/run-planning.ts";
 import { createPreviews } from "../../core/src/preview/previews.ts";
 import { removeOldFolders } from "../../core/src/run/clean-up.ts";
+import { createProjects } from "../../core/src/run/projects.ts";
 import { blockTasksFromLastRun, createTaskRunner } from "../../core/src/run/task-runner.ts";
 import { lockDataDir, NewerDatabaseError, openDatabase, type Database } from "../../core/src/storage/db.ts";
 import { listPausedTasks } from "../../core/src/storage/pauses.ts";
@@ -134,6 +136,13 @@ const token = randomBytes(32).toString("base64url");
 // Also puts the on/off choices the user saved into effect.
 const connections = createConnections(db, agents, adapters);
 
+// The project is only where the app begins: the user can choose another one on the page.
+const projects = createProjects(db, {
+  startDir: projectDir,
+  isFixed: process.env.ACR_PROJECT_DIR !== undefined,
+  appDir: root,
+  home: homedir(),
+});
 const scratchDir = join(dataDir, "scratch");
 const worktreesRoot = join(dataDir, "worktrees");
 const lead = createLeadRunner(db, { projectDir, model, agents }, undefined, { scratchDir });
@@ -145,6 +154,7 @@ const runner = createTaskRunner(db, {
 const chat = createChatRunner(db, { chatsDir: join(dataDir, "chat") });
 const planning: PlanningConfig = {
   projectDir,
+  currentDir: () => projects.current().dir,
   model,
   agents,
   start: lead.start,
@@ -157,6 +167,7 @@ const planning: PlanningConfig = {
 const startPlan = createPlanStarter(db, planning);
 const leadChat = createLeadChatRunner(db, {
   projectDir,
+  projects,
   scratchDir,
   startPlan,
   describePlan: (planId) => describePlan(db, planning, runner.reviewState, planId),
@@ -173,6 +184,7 @@ const app = buildServer({
   leadChat,
   previews,
   connections,
+  projects,
 });
 try {
   await app.listen({ host: HOST, port });
@@ -222,6 +234,7 @@ async function shutDown(): Promise<void> {
       leadChat.stopRunning(),
       previews.stopAll(),
       connections.stopRunning(),
+      projects.stopRunning(),
     ]);
     await app.close();
     dataLock.release();
@@ -244,7 +257,7 @@ for (const { id, reason } of agents.list()) {
   if (reason !== null && agents.switchOf(id)?.chosenOn) console.log(`Agent ${id} cannot be used: ${reason}.`);
 }
 
-console.log(`Planning project: ${projectDir} (model: ${model})`);
+console.log(`Planning project: ${projects.current().dir} (model: ${model})`);
 // Two pages for the same work; the user takes the one they like. The token is in the #fragment, which
 // browsers never send to servers.
 console.log("Open the app with one of these links. Both show the same project and the same work:");

@@ -55,6 +55,29 @@ describe("a project chat", () => {
     expect(listPlans(f.db, 50)).toEqual([]);
   });
 
+  it("stays with the project it was begun in, whatever is chosen later", async () => {
+    const shop = { id: "1".repeat(16), name: "shop", dir: f.repo };
+    let now = shop;
+    const asked: (string | undefined)[] = [];
+    const projects = { current: () => now, find: (id: string) => (id === shop.id ? shop : null) };
+    const startPlan = (goal: string, template: string, _team: unknown, dir?: string) => {
+      asked.push(dir);
+      return f.startPlan(goal, template);
+    };
+    runner = f.makeRunner({ projectDir: "/unused", projects, startPlan });
+    const { id } = await ask();
+    now = { id: "2".repeat(16), name: "gone", dir: "/gone" };
+    f.says(proposal());
+    expect((await say(id, "make it")).state).toBe("ready");
+    expect(asked).toEqual([f.repo]);
+    expect(runner.list()).toMatchObject([{ id, project: "shop" }]);
+    expect(JSON.stringify(listEvents(f.db, { taskId: leadChatTaskId(id) }))).not.toContain(f.repo);
+
+    const lost = await ask();
+    expect(lost).toMatchObject({ state: "failed" });
+    expect(lost.turns[0]!.reason).toMatch(/not on this computer any more/);
+  });
+
   it("keeps the agent's raw messages, and Just chat, apart from it", async () => {
     const { id } = await ask();
     const other = idOf(f.justChat.start("only talking"));

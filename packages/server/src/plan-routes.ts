@@ -48,11 +48,13 @@ export type StartedPlanning = { planId: string; done: Promise<unknown> };
 
 export type PlanningConfig = {
   projectDir: string;
+  // The project the user has chosen; without it the one above.
+  currentDir?: () => string;
   model: PlanModel;
   agents: Pick<AgentRegistry, "offer" | "availableIds" | "list" | "find">; // who may be given tasks
   // main.ts passes its LeadRunner's start (so it can stop the lead on shutdown);
   // tests pass a fake so no real Claude call is made. Default: a LeadRunner of its own.
-  start?: (goal: string, template: string, team: PlanTeam | null) => StartedPlanning;
+  start?: (goal: string, template: string, team: PlanTeam | null, projectDir?: string) => StartedPlanning;
   // How far a finished plan is on its way to the main branch. main.ts passes the task runner's own;
   // without it `final` is null (tests of other things).
   finalView?: PlanFinisher["view"];
@@ -78,7 +80,7 @@ export function failPlansLeftRunning(db: Database): string[] {
 }
 
 export type LeadRunner = {
-  start: (goal: string, template: string, team?: PlanTeam | null) => StartedPlanning;
+  start: (goal: string, template: string, team?: PlanTeam | null, projectDir?: string) => StartedPlanning;
   // What runs now, in words for the user; empty when idle.
   running: () => string[];
   // Stops the running lead (if any) and waits until its plan is marked failed. After this,
@@ -97,9 +99,14 @@ export function createLeadRunner(
   let current: { stop: () => void; done: Promise<unknown> } | null = null;
   let closed = false;
 
-  function start(goal: string, template: string, team: PlanTeam | null = null): StartedPlanning {
+  function start(
+    goal: string,
+    template: string,
+    team: PlanTeam | null = null,
+    projectDir = config.projectDir,
+  ): StartedPlanning {
     if (closed) throw new Error("the server is shutting down");
-    const { projectDir, model } = config;
+    const { model } = config;
     const plan = createPlanRow(db, { goal, projectDir, model, template, team });
     let stop: () => void = () => {};
     const done = executePlan(db, plan, config.agents.offer(), command, {
@@ -168,6 +175,7 @@ function isJson(contentType: string | undefined): boolean {
 function toJson(db: Database, plan: Plan) {
   return {
     id: plan.id,
+    project: basename(plan.projectDir), // never the whole path
     goal: plan.goal,
     template: plan.template,
     team: plan.team,
@@ -348,7 +356,14 @@ function refuse(reply: FastifyReply, refusal: Refusal) {
   return reply.code(409).send({ error });
 }
 
-export type PlanStarter = (goal: string, templateId: string, team?: PlanTeam | null) => PlanStarted;
+const currentDir = ({ currentDir: ask, projectDir }: PlanningConfig) => ask?.() ?? projectDir;
+
+export type PlanStarter = (
+  goal: string,
+  templateId: string,
+  team?: PlanTeam | null,
+  projectDir?: string, // without it: the project the user has chosen
+) => PlanStarted;
 type PlanStarted =
   { ok: true; planId: string } | { ok: false; status: number; error: string; pausedUntil?: string };
 
@@ -359,7 +374,7 @@ export function createPlanStarter(db: Database, planning: PlanningConfig): PlanS
   // Only one lead agent at a time: it is slow and uses the user's usage allowance.
   let running = false;
 
-  return (goal, templateId, team = null) => {
+  return (goal, templateId, team = null, projectDir = currentDir(planning)) => {
     // The goal is stored as it is and given to agents, so a key in it would end up in many places.
     if (holdsKey(goal)) return { ok: false, status: 400, error: KEY_IN_GOAL };
     if (findTemplate(templateId)?.kind === "chat") return { ok: false, status: 400, error: CHAT_ONLY };
@@ -374,7 +389,7 @@ export function createPlanStarter(db: Database, planning: PlanningConfig): PlanS
     running = true;
     let started: StartedPlanning;
     try {
-      started = start(goal, templateId, team);
+      started = start(goal, templateId, team, projectDir);
     } catch {
       running = false;
       return { ok: false, status: 500, error: "internal error" };
@@ -403,7 +418,7 @@ export function registerPlanRoutes(
   app.get("/api/templates", async () => TEMPLATES);
 
   // Which project the agents work on, for the screen. Only the folder's name, never the whole path.
-  app.get("/api/project", async () => ({ name: basename(planning.projectDir) }));
+  app.get("/api/project", async () => ({ name: basename(currentDir(planning)) }));
 
   app.post("/api/plans", { bodyLimit: MAX_BODY_BYTES }, async (request, reply) => {
     // Only JSON bodies. Fastify would also parse text/plain; server.ts removes that parser, and this

@@ -15,6 +15,7 @@ import { registerAgentRoutes, type ConnectionActions } from "./agent-routes.ts";
 import { registerChatRoutes, type ChatActions } from "./chat-routes.ts";
 import { registerLeadChatRoutes, type LeadChatActions } from "./lead-chat-routes.ts";
 import { registerPlanRoutes, type PlanningConfig } from "./plan-routes.ts";
+import { registerProjectRoutes, type ProjectActions } from "./project-routes.ts";
 import { registerPreviewRoutes, type PreviewActions } from "./preview-routes.ts";
 import { registerRunRoutes, type RunActions } from "./run-routes.ts";
 import { registerUsageRoutes } from "./usage-routes.ts";
@@ -53,6 +54,7 @@ export type ServerOptions = {
   leadChat?: LeadChatActions; // the same
   previews?: PreviewActions; // the same
   connections?: ConnectionActions; // the same
+  projects?: ProjectActions; // the same
   limits?: Partial<ServerLimits>;
 };
 
@@ -301,6 +303,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   registerAgentRoutes(app, planning.agents, options.connections, fail);
   registerRunRoutes(app, runner, fail);
   registerUsageRoutes(app, db, fail);
+  if (options.projects) registerProjectRoutes(app, options.projects, fail);
   if (options.chat) registerChatRoutes(app, options.chat, fail);
   if (options.leadChat) registerLeadChatRoutes(app, options.leadChat, fail);
   if (options.previews) registerPreviewRoutes(app, db, planning.finalView, options.previews, fail);

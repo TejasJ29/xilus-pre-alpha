@@ -2,7 +2,7 @@
 // and nothing else. When it knows enough it gives a proposal, and the app then has a plan made of it.
 // That only reads too: the plan waits for the user's Start like any other.
 import { randomUUID } from "node:crypto";
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { leadFolder, type PlanModel } from "../plan/run-planning.ts";
 import { sandboxProblem } from "../review/run-review.ts";
 import { cleanTyped } from "../run/findings.ts";
@@ -10,6 +10,7 @@ import { pauseText } from "../run/pausing.ts";
 import { clean, holdsKey } from "../runner/redact.ts";
 import { runAgent, type AgentResult, type RunExtras } from "../runner/run-agent.ts";
 import { allowancePause } from "../storage/allowance.ts";
+import type { Projects } from "../run/projects.ts";
 import type { Database } from "../storage/db.ts";
 import { saveEvent, type NewEvent } from "../storage/events.ts";
 import { getPlan } from "../storage/plans.ts";
@@ -70,15 +71,19 @@ export type LeadChat = {
   id: string;
   template: string;
   team: PlanTeam | null;
+  project: ChatProject | null; // null: from before the user could choose one
   state: TurnState;
   turns: LeadTurn[];
 };
+// Without its folder, because the page can read the log.
+type ChatProject = { id: string; name: string };
 export type LeadChatSummary = {
   id: string;
   title: string;
   template: string;
   createdAt: string;
   planIds: string[]; // oldest first
+  project: string; // the name of the project it is about
 };
 
 export type PlanRequest = { ok: true; planId: string } | ChatRefusal;
@@ -99,8 +104,10 @@ export type LeadChatRunner = {
 
 export type LeadChatConfig = {
   projectDir: string;
+  // Which project the user has chosen, and where an earlier one is. Without it there is only projectDir.
+  projects?: Pick<Projects, "current" | "find">;
   scratchDir: string; // in the app's data folder: the copies of the project the Lead reads
-  startPlan: (goal: string, template: string, team: PlanTeam | null) => PlanStart;
+  startPlan: (goal: string, template: string, team: PlanTeam | null, projectDir?: string) => PlanStart;
   describePlan: (planId: string) => unknown; // how far a plan is, for the Lead
   model?: PlanModel;
   command?: string; // tests pass a fake program
@@ -108,6 +115,7 @@ export type LeadChatConfig = {
   timeoutMs?: number; // only tests shorten it
 };
 
+const PROJECT_GONE = "the project of this chat is not on this computer any more";
 const notFound = { ok: false, kind: "not_found" } as const;
 const busy = (reason: string) => ({ ok: false, kind: "busy", reason }) as const;
 
@@ -128,11 +136,13 @@ function readChat(db: Database, chatId: string, answering: boolean): LeadChat | 
   const turns: LeadTurn[] = [];
   let template = "";
   let team: PlanTeam | null = null;
+  let project: ChatProject | null = null;
   for (const { type, timestamp, payload } of listLeadChatEvents(db, chatId)) {
     if (type === "user_prompt") {
       if (payload.leadChatStart === true) {
         template = String(payload.template);
         team = (payload.team as PlanTeam | undefined) ?? null;
+        project = (payload.project as ChatProject | undefined) ?? null;
       }
       turns.push({
         text: String(payload.text),
@@ -171,7 +181,7 @@ function readChat(db: Database, chatId: string, answering: boolean): LeadChat | 
   const last = turns.at(-1);
   if (last === undefined) return null;
   if (answering && last.answeredAt === null) Object.assign(last, { state: "answering", reason: null });
-  return { id: chatId, template, team, state: last.state, turns };
+  return { id: chatId, template, team, project, state: last.state, turns };
 }
 
 const newestProposal = (turns: LeadTurn[]) =>
@@ -186,11 +196,11 @@ function failureOf(result: AgentResult): string | null {
 }
 
 // Who works for a chat.
-type Crew = Pick<LeadChat, "template" | "team">;
+type Crew = Pick<LeadChat, "template" | "team" | "project">;
 type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createLeadChatRunner(db: Database, config: LeadChatConfig): LeadChatRunner {
-  const { projectDir, scratchDir, command = "claude", extras, model = LEAD_CHAT_MODEL } = config;
+  const { projects, scratchDir, command = "claude", extras, model = LEAD_CHAT_MODEL } = config;
   const { timeoutMs = CHAT_TIME_LIMIT_MS } = config;
   if (!isAbsolute(scratchDir)) throw new Error("scratchDir must be an absolute path");
   const running = new Map<string, Running>();
@@ -211,9 +221,20 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
   const saveFailure = (chatId: string, reason: string, pausedUntil?: string) =>
     save(chatId, "error", { kind: "lead_chat", reason, pausedUntil }, "lead");
 
+  // A chat stays with the project it began in, whatever the user has chosen since. Null: that is gone.
+  function folderOf(chatId: string, project: ChatProject | null): string | null {
+    if (project !== null) return projects?.find(project.id)?.dir ?? null;
+    const planId = planIdsOf(db, chatId).at(-1);
+    return (planId === undefined ? undefined : getPlan(db, planId)?.projectDir) ?? config.projectDir;
+  }
+
   // Remembers in the chat what came of it, so the page can show the plan or offer to ask again.
-  function askForPlan(chatId: string, goal: string, { template, team }: Crew): PlanStart {
-    const result = config.startPlan(goal, template, team);
+  function askForPlan(chatId: string, goal: string, { template, team, project }: Crew): PlanStart {
+    const projectDir = folderOf(chatId, project);
+    const result: PlanStart =
+      projectDir === null
+        ? { ok: false, error: PROJECT_GONE }
+        : config.startPlan(goal, template, team, projectDir);
     const text = result.ok ? "asked for a plan" : "no plan could be asked for";
     const outcome = result.ok ? { planId: result.planId } : { problem: clean(result.error, 300) };
     save(chatId, "agent_message", { planRequest: true, text, ...outcome }, "lead");
@@ -244,9 +265,12 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
   }
 
   function answer(chatId: string, crew: Crew, text: string, before: LeadTurn[]): void {
-    const { template, team } = crew;
-    const start = before.length === 0 ? { leadChatStart: true, template, team } : {};
+    const { template, team, project } = crew;
+    const about = project === null ? {} : { project };
+    const start = before.length === 0 ? { leadChatStart: true, template, team, ...about } : {};
     save(chatId, "user_prompt", { source: "dashboard", ...start, text: cleanTyped(text, MAX_STORED_CHARS) });
+    const projectDir = folderOf(chatId, project);
+    if (projectDir === null) return saveFailure(chatId, PROJECT_GONE);
     let folder: ReturnType<typeof leadFolder>;
     try {
       folder = leadFolder({ id: randomUUID(), projectDir }, scratchDir);
@@ -303,7 +327,9 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     const refused = refusal();
     if (refused !== null) return refused;
     const chatId = randomUUID();
-    answer(chatId, { template, team }, checked, []);
+    const now = projects?.current();
+    const project = now === undefined ? null : { id: now.id, name: now.name };
+    answer(chatId, { template, team, project }, checked, []);
     return { ok: true, chatId };
   }
 
@@ -347,7 +373,12 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       const first = chat?.turns[0];
       if (!chat || !first) return [];
       const title = first.text.slice(0, TITLE_CHARS);
-      return [{ id, title, template: chat.template, createdAt: first.askedAt, planIds: planIdsOf(db, id) }];
+      return [
+        {
+          ...{ id, title, template: chat.template, createdAt: first.askedAt, planIds: planIdsOf(db, id) },
+          project: chat.project?.name ?? basename(folderOf(id, null) ?? ""),
+        },
+      ];
     });
 
   async function stopRunning(): Promise<void> {

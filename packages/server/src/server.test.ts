@@ -885,6 +885,7 @@ describe("/api/plans", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       id: plan.id,
+      project: "p",
       goal: "Add login",
       template: null,
       team: null,

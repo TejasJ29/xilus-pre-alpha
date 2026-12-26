@@ -55,6 +55,7 @@ import {
 import { barHtml, continuePanel, goOnPanel, limitsHtml, lostBarHtml } from "./allowance-view.js";
 import { createApi, followEvents } from "./api.ts";
 import { chatItems, chatState, currentPlanId, MAX_CHAT_TEXT, runsWithoutChat } from "./chat.ts";
+import { createProjectList } from "./projects-view.js";
 import { createConnectors } from "./connectors-view.js";
 import { fitInput, renderChatShell, updateChat, updateSend } from "./chat-view.js";
 import { createJustChat } from "./just-chat.js";
@@ -207,6 +208,18 @@ const appState = {
   toastTimer: null,
 };
 
+const projects = createProjectList({
+  api,
+  redraw() {
+    renderSidebar();
+    paint();
+  },
+  onChosen(name) {
+    appState.project = { name };
+    showToast(`New chats work on ${name} now.`);
+    renderAll();
+  },
+});
 const connectors = createConnectors({
   api,
   redraw: () => showModals(),
@@ -217,6 +230,9 @@ const connectors = createConnectors({
 
 const findRun = (id) => appState.runs.find((r) => r.id === id);
 const getActiveRun = () => findRun(appState.activeRunId);
+// What is open belongs to the project it was begun in, whichever one is chosen for new chats.
+const openProject = () =>
+  getActiveSummary()?.project ?? getActiveRun()?.plan.project ?? appState.project.name;
 const getActiveSummary = () => appState.chats.find((c) => c.id === appState.activeChatId);
 const agentsWhy = () =>
   appState.agentsAtOnce ? agentsText(appState.agentsAtOnce, Boolean(appState.allowance?.pause)) : "";
@@ -342,6 +358,7 @@ function drawSidebar() {
   const activeSlotCount = countActive();
   // Drawing it anew must not send the list back to its top.
   const listTop = document.getElementById("sidebar-list")?.scrollTop ?? 0;
+  const projectsTop = document.getElementById("project-list")?.scrollTop ?? 0;
   document.getElementById("sidebar-splitter").classList.toggle("hidden", appState.sidebarCollapsed);
   if (appState.sidebarCollapsed) mount.style.width = "";
   else drawPane("sidebar");
@@ -369,16 +386,12 @@ function drawSidebar() {
     return;
   }
 
-  const projectButtons = `
-    <div class="flex items-center gap-2 px-2 py-1.5 text-xs text-[#F4F4F5]">
-      <i data-lucide="folder-git-2" class="h-3.5 w-3.5 shrink-0 text-[#71717A]"></i>
-      <span class="truncate font-mono text-[12px]">${escapeHtml(appState.project.name)}</span>
-    </div>
-  `;
-
-  const entry = ({ action, id, isSelected, title, badge, when, note }) => `
+  // Said only where it is not the project new chats are about.
+  const elsewhere = (name) => (name && name !== appState.project.name ? name : null);
+  const entry = ({ action, id, isSelected, title, badge, when, note, project }) => `
     <button type="button" data-action="${action}" data-id="${escapeHtml(id)}" ${isSelected ? 'aria-current="true"' : ""} class="flex w-full flex-col gap-1.5 rounded-[5px] border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${isSelected ? "border-[#8B5CF6]/50 bg-[#111113]" : "border-[#1F1F23]/80 bg-[#0A0A0B] hover:border-[#27272A] hover:bg-[#111113]"}">
       <div class="w-full truncate text-xs font-medium text-[#F4F4F5]">${escapeHtml(title)}</div>
+      ${project ? `<div class="w-full truncate font-mono text-[10px] text-[#A1A1AA]">${escapeHtml(project)}</div>` : ""}
       <div class="flex w-full items-center justify-between gap-2">
         ${badge}
         <span class="shrink-0 font-mono text-[10px] text-[#71717A]">${escapeHtml(note || when)}</span>
@@ -410,6 +423,7 @@ function drawSidebar() {
                   : renderStateBadge(state, true),
               when: timeAgo(chat.createdAt),
               note: liveNote(findRun(currentPlanId(chat.planIds, appState.runs))),
+              project: elsewhere(chat.project),
             });
           })
           .join("");
@@ -437,6 +451,7 @@ function drawSidebar() {
         badge: renderStateBadge(summaryState(run), true),
         when: run.createdAt,
         note: liveNote(run),
+        project: elsewhere(run.plan.project),
       }),
     )
     .join("");
@@ -488,10 +503,7 @@ function drawSidebar() {
       </div>
 
       <div class="px-3 pt-2 pb-1">
-        <div class="mb-1.5 flex items-center justify-between">
-          <span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Project</span>
-        </div>
-        <div class="space-y-0.5">${projectButtons}</div>
+        ${projects.html(appState.project.name)}
       </div>
 
       <div id="sidebar-list" class="flex-1 overflow-y-auto px-3 pt-4 pb-2">
@@ -526,6 +538,10 @@ function drawSidebar() {
     </aside>
   `;
   document.getElementById("sidebar-list").scrollTop = listTop;
+  document.getElementById("project-list")?.scrollTo(0, projectsTop);
+  document
+    .getElementById("project-search")
+    ?.addEventListener("input", (e) => projects.search(e.target.value));
 }
 
 function renderTopbar() {
@@ -559,7 +575,7 @@ function drawTopbar() {
       ? `<span class="font-mono text-[#71717A]">just chat</span><span class="text-[#3F3F46]">/</span><span class="truncate font-medium text-[#F4F4F5]">${escapeHtml(justChat.title())}</span>`
       : appState.screen === "home"
         ? `<span class="font-mono text-[#71717A]">control-room</span><span class="text-[#3F3F46]">/</span><span class="font-medium text-[#F4F4F5]">New chat</span>`
-        : `<span class="rounded-[4px] border border-[#1F1F23] bg-[#111113] px-1.5 py-0.5 font-mono text-[11px] text-[#A1A1AA]">${escapeHtml(appState.project.name)}</span>
+        : `<span class="rounded-[4px] border border-[#1F1F23] bg-[#111113] px-1.5 py-0.5 font-mono text-[11px] text-[#A1A1AA]">${escapeHtml(openProject())}</span>
        <span class="text-[#3F3F46]">/</span>
        <span class="truncate font-medium text-[#F4F4F5]">${escapeHtml(title)}</span>
        ${branch ? `<span class="hidden items-center gap-1 font-mono text-[11px] text-[#71717A] md:inline-flex"><i data-lucide="git-branch" class="h-3 w-3"></i>${escapeHtml(branch)}</span>` : ""}`;
@@ -2658,6 +2674,7 @@ const ACTIONS = new Map([
     },
   ],
   ...Object.entries(connectors.actions),
+  ...Object.entries(projects.actions),
   [
     "run-command",
     (el) => {
@@ -2729,6 +2746,7 @@ async function start() {
   if (!templates.ok) appState.homeProblem = templates.error;
   renderAll();
   void offerConnect();
+  void projects.look();
 
   let timer;
   let lostTimer;
