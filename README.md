@@ -1,9 +1,10 @@
-# Xilus
+# Xilus (pre-alpha stage)
 
 A control room for AI coding agents, on your own computer. You say what you want, a lead agent splits it into
 steps, agents build them, and nothing goes into your project without your yes.
 
-This is an early test version. Try it on small things first.
+> **Pre-alpha:** this is a very early test version. Things will break and change. Try it on small projects first,
+> and keep a copy of anything you care about.
 
 ## What you need
 
@@ -18,8 +19,8 @@ This is an early test version. Try it on small things first.
 Get the code, in a terminal:
 
 ```
-git clone https://github.com/TejasJ29/xilus-app.git
-cd xilus-app
+git clone https://github.com/TejasJ29/xilus-pre-alpha.git
+cd xilus-pre-alpha
 npm start
 ```
 
@@ -79,4 +80,5 @@ is committed on `main`. Without that script every step is blocked, because the a
 | "the project has no "check" script" | See "Use it on your own project" above. |
 | The preview speaks of a "server program" | Your app has a file called `app.js`, `main.js` or `server.js`. For a simple web page you can ignore this. |
 
-For anything else, copy what the terminal says, **without the links**, and send it to the person who gave you this.
+For anything else, copy what the terminal says, **without the links**, and
+[open an issue](https://github.com/TejasJ29/xilus-pre-alpha/issues). Leave out anything private: issues are public.
