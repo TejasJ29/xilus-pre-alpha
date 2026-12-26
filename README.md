@@ -24,7 +24,8 @@ cd xilus-pre-alpha
 npm start
 ```
 
-The first start takes a minute or two, because it installs the packages. Then the app opens in your browser. On
+The first start takes a minute or two, because it installs the packages. Then the app opens in your browser. The
+window **Connect your AI** shows what is ready and what is left to do. On
 Windows you can also double-click `start.cmd`.
 
 Keep the terminal open while you use the app. **Ctrl+C** stops it.
@@ -35,15 +36,15 @@ Keep the terminal open while you use the app. **Ctrl+C** stops it.
 2. Say what you want, for example: _"A small notes app. Plain HTML, CSS and JavaScript, no libraries."_
 3. Read the plan the Lead makes, and start it.
 4. The agents build, and their work is checked and reviewed. If a step gets stuck, the app says why.
-5. When all steps are done, look at the result with **Try it out** (Studio) or **Open preview** in the window "The
-   whole plan" (Tessera).
+5. When all steps are done, look at the result: **Open preview** in the window "The whole plan" (Tessera), or **Try it
+   out** (Studio).
 6. Happy with it? Bring it into `main`. The files are then in `sandbox/hello-repo`; for a simple web page, open its
    `index.html`.
 
 ## Two pages, the same work
 
-`npm start` opens **Studio**, with every step as a row. `npm start -- tessera` opens **Tessera**, with the agents as
-cards on a canvas. You can switch between them at the top right.
+`npm start` opens **Tessera**, with the agents as cards on a canvas. `npm start -- studio` opens **Studio**, with every
+step as a row. You can switch between them at the top right.
 
 ## Use it on your own project
 

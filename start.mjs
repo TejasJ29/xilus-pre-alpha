@@ -1,5 +1,5 @@
 // Starts Xilus: npm start. The first start also installs the packages and makes a small test project.
-// `npm start -- tessera` opens the other page, `npm start -- no-open` only prints the links.
+// `npm start -- studio` opens the other page, `npm start -- no-open` only prints the links.
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -83,7 +83,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   });
 }
 
-const page = wanted.includes("tessera") ? "Tessera" : "Studio";
+const page = wanted.includes("studio") ? "Studio" : "Tessera";
 let seen = "";
 let isOpened = wanted.includes("no-open");
 app.stdout.on("data", (chunk) => {
