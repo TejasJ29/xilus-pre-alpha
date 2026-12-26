@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 // @ts-expect-error: a plain JavaScript drawing file
-import { connectorsHtml } from "./connectors-view.js";
+import { connectFootHtml, connectHtml, connectorsHtml } from "./connectors-view.js";
 import {
   cardOf,
   modelGroups,
@@ -248,5 +248,34 @@ describe("the page", () => {
   test("before the first answer, and when there is none", () => {
     expect(page(claude(), { view: null })).toContain("Looking for your AI tools");
     expect(page(claude(), { view: null, loadProblem: "No answer." })).toContain("Try again");
+  });
+});
+
+describe("the window to connect an AI", () => {
+  const state = (...tools: Tool[]) => ({
+    ...{ view: { checkedAt: null, isChecking: false, isWindows: false, tools }, loadProblem: null },
+    ...{ isLooking: false, asking: null, sending: new Set(), problems: new Map() },
+    ...{ copied: null, opened: new Set() },
+  });
+  test("shows the needed tool first, then Codex, and nothing that gets no work", () => {
+    const later = claude({ id: "gemini", name: "Gemini", isSupported: false });
+    const html: string = connectHtml(state(later, opencode(), codex(), claude()));
+    const names = [...html.matchAll(/<section aria-label="([^"]+)"/g)].map((found) => found[1]);
+    expect(names).toEqual(["Claude Code", "Codex", "OpenCode"]);
+    expect(html).toContain('data-action="connector-tool" data-id="codex"');
+  });
+  test("gives the command to copy, and says when nothing works yet", () => {
+    const signedOut = claude({
+      state: "needs_sign_in",
+      isSignedIn: false,
+      signInCommand: "claude auth login",
+    });
+    expect(connectHtml(state(signedOut))).toContain('data-command="claude auth login"');
+    expect(connectFootHtml(state(signedOut))).toContain("Not now");
+    expect(connectFootHtml(state(claude()))).toContain("Start building");
+  });
+  test("shows names from programs as text", () => {
+    const html: string = connectHtml(state(claude({ name: "<img src=x>" })));
+    expect(html).not.toContain("<img");
   });
 });

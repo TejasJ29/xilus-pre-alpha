@@ -12,6 +12,15 @@ import {
   SWITCHES_MEAN,
 } from "./connectors.ts";
 import { escapeHtml } from "./design.js";
+import {
+  connectList,
+  gate,
+  isMoving,
+  isNeeded,
+  offersConnect,
+  startWords,
+} from "../studio/lib/connections.ts";
+import { readSaved, writeSaved } from "../studio/lib/saved.ts";
 import { OLD_LINK_TEXT } from "../token.ts";
 
 const TONES = {
@@ -77,8 +86,11 @@ function questionHtml(tool, { picked, isSending }) {
   </div>`;
 }
 
-function cardHtml(tool, state) {
+// `isShort`: for the window "Connect your AI", which only says what is going on and what to do next.
+function cardHtml(tool, state, isShort = false) {
   const card = cardOf(tool, state.view);
+  const words = isShort && isNeeded(tool) ? startWords(tool, state.view) : null;
+  const text = words === null ? card.text : [words.text, words.workers.join(", ")].filter(Boolean).join(" ");
   const { asking, sending, problems } = state;
   const isAsking = asking?.id === tool.id;
   const isSending = sending.has(tool.id);
@@ -110,10 +122,10 @@ function cardHtml(tool, state) {
       </div>
       ${card.toolSwitch ? switchHtml("connector-tool", tool.id, tool.name, card.toolSwitch.on, card.toolSwitch.isLocked || isSending || isAsking) : ""}
     </div>
-    <dl class="mt-2.5 grid grid-cols-3 gap-3">${facts}</dl>
-    <p class="mt-2.5 text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(card.text)}</p>
+    ${isShort ? "" : `<dl class="mt-2.5 grid grid-cols-3 gap-3">${facts}</dl>`}
+    <p class="mt-2.5 text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(text)}</p>
     ${card.note ? `<p class="mt-1.5 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(card.note)}</p>` : ""}
-    ${agents ? `<ul class="mt-2.5 divide-y divide-[#1F1F23] border-t border-[#1F1F23]">${agents}</ul>` : ""}
+    ${agents && !isShort ? `<ul class="mt-2.5 divide-y divide-[#1F1F23] border-t border-[#1F1F23]">${agents}</ul>` : ""}
     ${model}
     ${isAsking ? questionHtml(tool, { ...asking, isSending }) : ""}
     ${alertHtml(problems.get(tool.id))}
@@ -138,6 +150,33 @@ export function connectorsHtml(state) {
     <p class="mt-3 text-[11px] leading-relaxed text-[#71717A]">${escapeHtml(SWITCHES_MEAN)}</p>`;
 }
 
+// The window "Connect your AI": the tool nothing works without first, then the others.
+export function connectHtml(state) {
+  const { view, loadProblem } = state;
+  if (view === null) return connectorsHtml(state);
+  const { needed, extras } = connectList(view);
+  const part = (title, tools) =>
+    tools.length === 0
+      ? ""
+      : `<h3 class="mt-4 mb-2 text-xs font-medium text-[#F4F4F5]">${escapeHtml(title)}</h3>
+        <div class="space-y-3">${tools.map((tool) => cardHtml(tool, state, true)).join("")}</div>`;
+  return `<p class="text-xs leading-relaxed text-[#A1A1AA]">The app works with your own accounts. You sign in inside each company's own tool: never type a password or a key in here.</p>
+    ${alertHtml(loadProblem)}
+    ${needed ? part(`1. ${needed.name}: the app needs it`, [needed]) : ""}
+    ${part("2. More builders, if you like", extras)}`;
+}
+
+export function connectFootHtml({ view, isLooking }) {
+  const { open, isYours, text } = gate(view);
+  const isBusy = isLooking || view?.isChecking;
+  return `<p role="status" class="min-w-0 flex-1 basis-48 text-xs leading-relaxed ${isYours ? "text-[#FBBF24]" : "text-[#A1A1AA]"}">${escapeHtml(text)}</p>
+    <button type="button" data-action="connectors-check" ${isBusy ? "disabled" : ""} class="${BUTTON}">${isBusy ? "Looking..." : "Check again"}</button>
+    <button type="button" data-action="close-modals" class="${open ? MAIN_BUTTON : BUTTON}">${open ? "Start building" : "Not now"}</button>`;
+}
+
+const CONNECT_SEEN = "tessera-connect-seen";
+const LOOK_LIMIT = 60;
+
 // Both can take long: a tool may be slow to start, and switching one on includes the proof of its limits.
 const LONG_WAIT_MS = 65_000;
 const LOOK_AGAIN_MS = 1000;
@@ -156,6 +195,7 @@ export function createConnectors({ api, redraw, onSwitched }) {
     opened: new Set(), // guides that are folded open
   };
   let isOpen = false;
+  let isConnect = false; // the window "Connect your AI", not the page of the settings
   let timer;
   let shown = "";
   const toolOf = (id) => state.view?.tools.find((tool) => tool.id === id);
@@ -178,9 +218,11 @@ export function createConnectors({ api, redraw, onSwitched }) {
     draw();
   }
 
+  const drawn = () => (isConnect ? connectHtml(state) + connectFootHtml(state) : connectorsHtml(state));
+
   // Only when something changed: drawing closes an open list of models.
   function draw() {
-    const now = connectorsHtml(state);
+    const now = drawn();
     if (!isOpen || now === shown) return;
     shown = now;
     redraw();
@@ -270,14 +312,31 @@ export function createConnectors({ api, redraw, onSwitched }) {
 
   return {
     actions,
-    html: () => (shown = connectorsHtml(state)),
-    open() {
+    html() {
+      shown = drawn();
+      return isConnect ? connectHtml(state) : shown;
+    },
+    foot: () => connectFootHtml(state),
+    // Whether the window "Connect your AI" should open by itself. Waits until the app has looked.
+    async wantsConnect() {
+      for (let i = 0; i < LOOK_LIMIT && !isOpen; i++) {
+        const reply = await api.get("/api/connections");
+        if (!reply.ok) return false;
+        state.view = reply.data;
+        if (!isMoving(state.view)) return offersConnect(state.view, readSaved(CONNECT_SEEN) !== null);
+        await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS));
+      }
+      return false;
+    },
+    open(page) {
       isOpen = true;
+      isConnect = page === "connect";
       Object.assign(state, { asking: null, copied: null });
       state.problems.clear();
       void refresh();
     },
     close() {
+      if (isOpen && isConnect) writeSaved(CONNECT_SEEN, "yes");
       isOpen = false;
       clearTimeout(timer);
     },

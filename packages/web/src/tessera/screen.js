@@ -29,6 +29,7 @@ import {
   Search,
   Shield,
   ShieldAlert,
+  Plug,
   SlidersHorizontal,
   Smartphone,
   Terminal,
@@ -143,6 +144,7 @@ const icons = {
   Search,
   Shield,
   ShieldAlert,
+  Plug,
   SlidersHorizontal,
   Smartphone,
   Terminal,
@@ -193,7 +195,7 @@ const appState = {
   commandQuery: "",
   commandCursor: 0,
   settingsOpen: false,
-  settingsPage: "general", // or "connectors"
+  settingsPage: "general", // or "connectors", or "connect": a window of its own
   reducedMotion: false,
   canvasFilter: "all",
   pan: { x: 24, y: 18 },
@@ -513,7 +515,10 @@ function drawSidebar() {
         </div>
         <div class="space-y-2">${metersHtml}</div>
         <p class="mt-2 text-[11px] leading-snug text-[#71717A]" title="Claude tells this app its numbers only while one of its own agents runs. What you use in other Claude windows shows up at the next run.">${escapeHtml(allowanceNote(appState.allowance?.windows ?? []))}</p>
-        <button type="button" data-action="open-settings" class="mt-3 flex w-full items-center justify-between rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
+        <button type="button" data-action="open-connect" class="mt-3 flex w-full items-center gap-2 rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
+          <i data-lucide="plug" class="h-3.5 w-3.5"></i>Connect your AI
+        </button>
+        <button type="button" data-action="open-settings" class="mt-2 flex w-full items-center justify-between rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
           <span class="flex items-center gap-2"><i data-lucide="sliders-horizontal" class="h-3.5 w-3.5"></i>Settings</span>
           <span class="font-mono text-[10px] text-[#71717A]"></span>
         </button>
@@ -1091,6 +1096,13 @@ function getCommandItems() {
       },
     })),
     {
+      id: "connect",
+      group: "Preferences",
+      label: "Connect your AI",
+      hint: "",
+      exec: () => openConnect(),
+    },
+    {
       id: "toggle-motion",
       group: "Preferences",
       label: appState.reducedMotion ? "Enable animations" : "Enable reduced motion",
@@ -1211,20 +1223,23 @@ function drawModals() {
   }
 
   if (appState.settingsOpen) {
-    const isConnectors = appState.settingsPage === "connectors";
+    const isConnect = appState.settingsPage === "connect";
+    const isConnectors = isConnect || appState.settingsPage === "connectors";
+    const title = isConnect ? "Connect your AI" : "Control room settings";
+    const name = isConnect ? "connect" : "settings";
     mount.innerHTML = `
-      <div data-action="close-modals" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="Settings">
-        <div data-stop-prop="true" data-window="settings" data-style="${modalStyle("settings")}" class="relative flex max-h-[92vh] w-full ${isConnectors ? "max-w-2xl" : "max-w-md"} flex-col overflow-hidden rounded-[6px] border border-[#27272A] bg-[#111113] py-5 shadow-2xl">${modalHandles("settings")}
+      <div data-action="close-modals" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="${isConnect ? title : "Settings"}">
+        <div data-stop-prop="true" data-window="${name}" data-style="${modalStyle(name)}" class="relative flex max-h-[92vh] w-full ${isConnectors ? "max-w-2xl" : "max-w-md"} flex-col overflow-hidden rounded-[6px] border border-[#27272A] bg-[#111113] py-5 shadow-2xl">${modalHandles(name)}
           <div class="mx-5 flex items-center justify-between border-b border-[#1F1F23] pb-3">
-            <h2 class="text-sm font-medium text-[#F4F4F5]">Control room settings</h2>
-            <button type="button" data-action="close-modals" class="rounded-[4px] p-1 text-[#71717A] hover:bg-[#18181B] hover:text-[#F4F4F5]" aria-label="Close settings">
+            <h2 class="text-sm font-medium text-[#F4F4F5]">${title}</h2>
+            <button type="button" data-action="close-modals" class="rounded-[4px] p-1 text-[#71717A] hover:bg-[#18181B] hover:text-[#F4F4F5]" aria-label="${isConnect ? "Close" : "Close settings"}">
               <i data-lucide="x" class="h-4 w-4"></i>
             </button>
           </div>
-          ${settingsTabs()}
+          ${isConnect ? "" : settingsTabs()}
           <div id="settings-body" class="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto px-5">${isConnectors ? connectors.html() : generalSettings()}</div>
-          <div class="mx-5 mt-4 flex justify-end border-t border-[#1F1F23] pt-3">
-            <button type="button" data-action="close-modals" class="rounded-[5px] bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#A78BFA]">Done</button>
+          <div class="mx-5 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-[#1F1F23] pt-3">
+            ${isConnect ? connectors.foot() : `<button type="button" data-action="close-modals" class="rounded-[5px] bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#A78BFA]">Done</button>`}
           </div>
         </div>
       </div>
@@ -2516,6 +2531,22 @@ function closeModals() {
   renderModals();
 }
 
+function openConnect() {
+  closeModals();
+  Object.assign(appState, { settingsOpen: true, settingsPage: "connect" });
+  connectors.open("connect");
+  showModals();
+}
+
+// For who is new, or when the tool nothing works without is not ready. Never over another window or over
+// something the user has begun to write.
+async function offerConnect() {
+  if (!(await connectors.wantsConnect())) return;
+  const isBusy = appState.commandOpen || appState.settingsOpen || appState.panel !== null;
+  const { activeElement: at } = document;
+  if (!isBusy && !(at?.matches("input, textarea") && at.value !== "")) openConnect();
+}
+
 function openCommands() {
   connectors.close();
   Object.assign(appState, {
@@ -2616,6 +2647,7 @@ const ACTIONS = new Map([
       showModals();
     },
   ],
+  ["open-connect", () => openConnect()],
   [
     "settings-page",
     ({ dataset: { page } }) => {
@@ -2696,6 +2728,7 @@ async function start() {
   if (agents.ok) appState.agents = agents.data;
   if (!templates.ok) appState.homeProblem = templates.error;
   renderAll();
+  void offerConnect();
 
   let timer;
   let lostTimer;
