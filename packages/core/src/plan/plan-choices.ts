@@ -4,6 +4,7 @@
 // This decides nothing. Whether an agent may have a step is checked when a plan is changed and when it is
 // approved (plan-decision.ts), with the same list of available agents.
 import type { AgentRegistry } from "../agents/registry.ts";
+import type { CrewView } from "../agents/crew.ts";
 import { claudeAdapter } from "../agents/claude-adapter.ts";
 import { REVIEW_MODEL } from "../review/run-review.ts";
 import { BUILD_TIME_LIMIT_MS } from "../run/build-task.ts";
@@ -66,11 +67,16 @@ function skillNames(ids: string[]): string[] {
   });
 }
 
-// The reviewer and the Lead are always Claude, whichever agent builds.
+// Until the user chooses, the reviewer and the Lead are Claude, whichever agent builds.
 const claudeName = (model: string) =>
   claudeAdapter.agents.find((agent) => agent.model === model)?.name ?? model;
 
-export function planChoices({ template, team }: Pick<Plan, "template" | "team">, agents: ChoicesFrom) {
+export function planChoices(
+  { template, team }: Pick<Plan, "template" | "team">,
+  agents: ChoicesFrom,
+  crew?: CrewView,
+) {
+  const lead = crew?.lead.isChosen ? crew.lead.name : claudeName(LEAD_MODEL);
   const choices: PlanChoices = {
     agents: agentsForSteps(agents),
     unavailable: agents
@@ -82,7 +88,7 @@ export function planChoices({ template, team }: Pick<Plan, "template" | "team">,
     })),
     maxSkills: MAX_SKILLS_PER_PROMPT,
     minutes: BUILD_TIME_LIMIT_MS / 60_000,
-    readers: { lead: claudeName(LEAD_MODEL), reviewer: claudeName(REVIEW_MODEL) },
+    readers: { lead, reviewer: crew?.reviewer.name ?? claudeName(REVIEW_MODEL) },
   };
   return choices;
 }

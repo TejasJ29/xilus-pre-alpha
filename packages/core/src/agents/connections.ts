@@ -14,6 +14,7 @@ import { askModels, proveLimits, type AgentRun, type RunExtras } from "../runner
 import { saveAgentSwitch, saveAgreedSwitch, savedChoices } from "../storage/agent-switches.ts";
 import type { Database } from "../storage/db.ts";
 import type { AgentAdapter, ModelOffer } from "./adapter.ts";
+import { isClaudeModel, type Crew, type CrewRole, type CrewView, type Member } from "./crew.ts";
 import { checkInstalled, NO_ANSWER, NOT_INSTALLED, runBriefly, versionIn } from "./check-installed.ts";
 import { KNOWN_TOOLS, type KnownTool } from "./known-tools.ts";
 import type { AgentRegistry } from "./registry.ts";
@@ -51,6 +52,8 @@ export type Tool = {
   signInCommand: string | null;
   agents: ToolAgent[];
   models: ToolModels | null;
+  // The models it can lead, review or chat with now. `isAgreed`: no question is needed before it does.
+  leadModels: { id: string; name: string; isAgreed: boolean }[];
 };
 
 export type ConnectionsView = {
@@ -58,12 +61,15 @@ export type ConnectionsView = {
   isChecking: boolean;
   isWindows: boolean; // the commands are for PowerShell
   tools: Tool[];
+  crew: CrewView | null; // who leads, reviews and chats
 };
 
 export type SwitchResult = { ok: true } | { ok: false; kind: "not_found" | "refused"; reason: string };
 
 // `hasAgreed`: the user was told what the tool means with this model, and said yes.
 export type ToolChange = { on: false } | { on: true; model?: string; hasAgreed?: boolean };
+
+export type MemberChange = Member & { hasAgreed?: boolean };
 
 export type Connections = {
   view: () => ConnectionsView;
@@ -72,6 +78,8 @@ export type Connections = {
   setAgent: (agentId: string, on: boolean) => SwitchResult;
   // Switching on a tool that needs a proof of its limits takes as long as the proof (at most PROOF_LIMIT_MS).
   setTool: (toolId: string, change: ToolChange) => Promise<SwitchResult>;
+  // Who leads, reviews or chats. Null: the same as the Lead. Takes as long as setTool.
+  setMember: (role: CrewRole, member: MemberChange | null) => Promise<SwitchResult>;
 };
 
 // `stopRunning` is for the closing of the app: it ends a check that is running, and no tool is started after it.
@@ -86,9 +94,12 @@ export type ConnectionsOptions = {
   proofLimitMs?: number;
   extras?: RunExtras; // for the questions about models and limits
 };
+type Options = ConnectionsOptions & { crew?: Crew };
 
 // Below the minute after which the server closes a silent connection: the page waits for the answer.
 const PROOF_LIMIT_MS = 45_000;
+const STILL_LOOKING = "the app is still looking at the AI tools; try again in a moment";
+const HELD_OFF = "the ACR_AGENTS_OFF setting keeps it off; change the setting and restart the app";
 const STOP_GRACE_MS = 5_000;
 const MODELS_LIMIT_MS = 8_000; // short, because the start of the app waits for it
 
@@ -315,9 +326,9 @@ export function createConnections(
   db: Database,
   registry: AgentRegistry,
   adapters: AgentAdapter[],
-  options: ConnectionsOptions = {},
+  options: Options = {},
 ): RunningConnections {
-  const { tools = KNOWN_TOOLS, platform = process.platform } = options;
+  const { tools = KNOWN_TOOLS, platform = process.platform, crew } = options;
   const looks = new Map<string, Look>();
   const closing = new AbortController();
   const { signal } = closing;
@@ -341,6 +352,18 @@ export function createConnections(
     if (saved.get(id)?.on !== true || !agreed.has(id)) registry.setSwitch(id, false);
   }
   for (const [id, { on }] of saved) if (!on) registry.setSwitch(id, false);
+
+  // A yes counts for the model, whichever work it was given for.
+  const hasYes = (id: string, model: string) => agreed.get(id) === model || crew?.hasYes(id, model) === true;
+
+  function leadModelsOf(adapter: AgentAdapter): Tool["leadModels"] {
+    if (crew === undefined || !adapter.canThink) return [];
+    if (adapter.modelPick === undefined) {
+      return adapter.agents.map(({ model, name }) => ({ id: model, name, isAgreed: true }));
+    }
+    const offers = looks.get(adapter.id)?.models ?? [];
+    return offers.map(({ id }) => ({ id, name: id, isAgreed: hasYes(adapter.id, id) }));
+  }
 
   const adapterOf = (tool: KnownTool) => adapters.find((adapter) => adapter.id === tool.id);
 
@@ -430,6 +453,7 @@ export function createConnections(
           : null,
       agents: agents ?? [],
       models: adapter === undefined ? null : modelsOf(adapter),
+      leadModels: adapter === undefined ? [] : leadModelsOf(adapter),
     };
   }
 
@@ -438,6 +462,7 @@ export function createConnections(
     isChecking: isChecking(),
     isWindows: platform === "win32",
     tools: tools.map(toolView),
+    crew: crew?.view() ?? null,
   });
 
   async function lookAtAll(): Promise<void> {
@@ -476,10 +501,13 @@ export function createConnections(
     return state !== null && state.chosenOn && !state.heldOff;
   };
 
-  // The Lead, the chat and the reviewer do not ask the switches, and the Lead needs somebody to give
-  // work to. So the tool they work with cannot be switched off altogether.
+  // While Claude leads, it does not ask the switches, and needs somebody to give work to: so it cannot be
+  // switched off altogether. Another AI can always be: then nothing more is sent to its company, and the
+  // Lead waits until it is on again or another one is chosen.
+  const mustStay = ({ id, canLead }: AgentAdapter) =>
+    canLead === true && (crew === undefined || crew.uses(id).includes("lead"));
   function leavesNoLead(goingOff: string): boolean {
-    const leads = adapters.filter(({ canLead }) => canLead);
+    const leads = adapters.filter(mustStay);
     const now = leads.flatMap(({ id, agents }) =>
       agents.filter((agent) => isOn(agent.id)).map((agent) => ({ toolId: id, agentId: agent.id })),
     );
@@ -489,12 +517,12 @@ export function createConnections(
   function setSwitch(id: string, on: boolean): SwitchResult {
     const { chosenOn, heldOff } = registry.switchOf(id)!;
     if (on && heldOff) {
-      return refused("the ACR_AGENTS_OFF setting keeps it off; change the setting and restart the app");
+      return refused(HELD_OFF);
     }
     if (!on && leavesNoLead(id)) {
-      const names = adapters.filter(({ canLead }) => canLead).map(({ name }) => name);
+      const names = adapters.filter(mustStay).map(({ name }) => name);
       return refused(
-        `the Lead, the chat and the reviewer work with ${names.join(" or ")}, so at least one of its agents has to stay on`,
+        `the Lead works with ${names.join(" or ")}, so at least one of its agents has to stay on`,
       );
     }
     // Saved first: a choice that could not be kept must not count.
@@ -528,16 +556,69 @@ export function createConnections(
     return setSwitch(toolId, change.on);
   }
 
-  // The user must have said yes to exactly this model, and the tool must show that it keeps its limits.
-  // It has to show that again before every run, so this is no permission for later.
   async function switchOnWithProof(
     adapter: AgentAdapter,
     { model = agreed.get(adapter.id), hasAgreed }: { model?: string; hasAgreed?: boolean },
   ): Promise<SwitchResult> {
+    const result = await prove(adapter, model, hasAgreed);
+    return result.ok ? switchOnWith(adapter.id, model!) : result;
+  }
+
+  function switchOnWith(id: string, model: string): SwitchResult {
+    // Saved first, as above.
+    saveAgreedSwitch(db, id, model);
+    agreed.set(id, model);
+    registry.setModel(id, model);
+    registry.setSwitch(id, true);
+    return { ok: true };
+  }
+
+  async function setMember(role: CrewRole, change: MemberChange | null): Promise<SwitchResult> {
+    if (crew === undefined) return refused("this cannot be chosen here");
+    if (change === null) {
+      if (role === "lead") return refused("choose who leads");
+      crew.set(role, null);
+      return { ok: true };
+    }
+    const { tool, model, hasAgreed } = change;
+    const adapter = adapters.find(({ id }) => id === tool);
+    if (!adapter) return { ok: false, kind: "not_found", reason: "this app has no such tool" };
+    if (!adapter.canThink) return refused(`${adapter.name} can only build`);
+    if (adapter.modelPick === undefined) {
+      if (!isClaudeModel(adapter, model)) return refused(`${adapter.name} has no such model`);
+      const found = looks.get(tool);
+      if (isChecking()) return refused(STILL_LOOKING);
+      if (registry.switchOf(tool)!.heldOff) return refused(HELD_OFF);
+      if (found?.state !== "ready")
+        return refused(`${adapter.name} cannot be used now: ${found?.problem ?? "its check failed"}`);
+      // Somebody has to be there for the steps, as in leavesNoLead.
+      if (role === "lead" && !adapter.agents.some(({ id }) => isOn(id))) {
+        const own = adapter.agents.find((agent) => agent.model === model)!;
+        const result = setSwitch(own.id, true);
+        if (!result.ok) return result;
+      }
+    } else {
+      if (registry.switchOf(tool)!.heldOff) return refused(HELD_OFF);
+      const result = await prove(adapter, model, hasAgreed);
+      if (!result.ok) return result;
+      // On for the steps too. What it builds with stays, if the user has chosen that before.
+      if (!isOn(tool)) switchOnWith(tool, agreed.get(tool) ?? model);
+    }
+    crew.set(role, { tool, model });
+    return { ok: true };
+  }
+
+  // The user must have said yes to exactly this model, and the tool must show that it keeps its limits.
+  // It has to show that again before every run, so this is no permission for later.
+  async function prove(
+    adapter: AgentAdapter,
+    model: string | undefined,
+    hasAgreed: boolean | undefined,
+  ): Promise<SwitchResult> {
     const { id, name } = adapter;
     if (provings.has(id)) return refused(`${name} is already being switched on; wait a moment`);
     if (signal.aborted) return refused("the app is closing");
-    if (isChecking()) return refused("the app is still looking at the AI tools; try again in a moment");
+    if (isChecking()) return refused(STILL_LOOKING);
     const found = looks.get(id);
     if (found?.state !== "ready") {
       return refused(`${name} cannot be used now: ${found?.problem ?? "its check failed"}`);
@@ -545,7 +626,7 @@ export function createConnections(
     if (model === undefined || !found.models?.some((offer) => offer.id === model)) {
       return refused(`choose one of the models ${name} offers now`);
     }
-    if (model !== agreed.get(id) && hasAgreed !== true) {
+    if (!hasYes(id, model) && hasAgreed !== true) {
       return refused(`${name} needs your OK for this model first`);
     }
 
@@ -566,11 +647,6 @@ export function createConnections(
     if (problem !== null) {
       return refused(`${name} was not switched on, because it did not prove its limits: ${problem}`);
     }
-    // Saved first, as above.
-    saveAgreedSwitch(db, id, model);
-    agreed.set(id, model);
-    registry.setModel(id, model);
-    registry.setSwitch(id, true);
     return { ok: true };
   }
 
@@ -581,5 +657,5 @@ export function createConnections(
     await Promise.all([running, ...proofs.map(({ done }) => done)]);
   }
 
-  return { view, check, setAgent, setTool, stopRunning };
+  return { view, check, setAgent, setTool, setMember, stopRunning };
 }

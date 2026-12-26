@@ -33,6 +33,7 @@ const tool = (changes: Partial<Tool> = {}): Tool => ({
   signInCommand: null,
   agents: [agent],
   models: null,
+  leadModels: [],
   ...changes,
 });
 const free = { id: "opencode/free", company: "OpenCode", price: { input: 0, output: 0 } };
@@ -40,7 +41,13 @@ const models = { offers: [free], agreed: null, ownCompany: "OpenCode", isProving
 const openCode = (changes: Partial<Tool> = {}) =>
   tool({ id: "opencode", name: "OpenCode", state: "off", on: false, agents: [], models, ...changes });
 const codex = tool({ id: "codex", name: "Codex", state: "coming_later", isSupported: false, agents: [] });
-const all = (...tools: Tool[]) => ({ checkedAt: null, isChecking: false, isWindows: false, tools });
+const all = (...tools: Tool[]) => ({
+  checkedAt: null,
+  isChecking: false,
+  isWindows: false,
+  tools,
+  crew: null,
+});
 
 describe("reading the server's answer", () => {
   test("keeps what was agreed", () => {
@@ -108,7 +115,7 @@ describe("what the start window says", () => {
   test("who can build, and which model", () => {
     const off = { ...agent, id: "claude-opus", name: "Claude Opus", on: false, available: false };
     const claude = words(tool({ agents: [agent, off] }));
-    expect(claude.text).toContain("The Lead, the chat and the reviewer work with it");
+    expect(claude.text).toContain("The Lead, the reviewer and the chat work with it");
     expect(claude).toMatchObject({ workers: ["Claude Sonnet"], guide: null });
     const ready = openCode({ state: "ready", on: true, models: { ...models, agreed: free.id } });
     expect(words(ready)).toMatchObject({ workers: [free.id], presence: "lit" });
@@ -140,6 +147,64 @@ describe("what the start window says", () => {
   test("kept off by the app's setting: it names the setting", () => {
     expect(words(tool({ state: "off", isHeldOff: true })).text).toContain("ACR_AGENTS_OFF");
     expect(words(openCode({ isHeldOff: true })).text).toContain("ACR_AGENTS_OFF");
+  });
+});
+
+describe("with a Lead that was chosen", () => {
+  const member = (id: string, isChosen = true) => ({ tool: id, model: "m", name: id, isChosen });
+  const crew = (lead: string, isChosen = true) => ({
+    ...{ lead: member(lead, isChosen), reviewer: member(lead, false), chat: member(lead, false) },
+  });
+  const gone = tool({ state: "not_found", isInstalled: false, agents: [] });
+  const leads = openCode({
+    ...{ id: "codex", name: "Codex", state: "ready", on: true, models: { ...models, agreed: "gpt-5.5" } },
+    agents: [{ ...agent, id: "codex", name: "Codex" }],
+  });
+  const view = (who: ReturnType<typeof crew>, ...tools: Tool[]) => ({ ...all(...tools), crew: who });
+
+  test("Codex alone is enough, and nobody asks for Claude", () => {
+    const found = view(crew("codex"), gone, leads);
+    expect(gate(found)).toMatchObject({ open: true });
+    expect(offersConnect(found, true)).toBe(false);
+    expect(connectList(found)).toMatchObject({ needed: { id: "codex" }, extras: [{ id: "claude" }] });
+    expect(startWords(gone, found)).toMatchObject({ tone: "plain", guide: null });
+    const words = startWords(leads, found);
+    expect(words.text).toMatch(/^The Lead, the reviewer and the chat work with it/);
+    expect(words.workers).toEqual(["Codex (gpt-5.5)"]);
+  });
+  test("nobody chose and the usual one cannot work: choose who leads", () => {
+    const found = view(crew("claude", false), gone, leads);
+    expect(gate(found)).toMatchObject({ open: false, isYours: true });
+    expect(gate(found).text).toMatch(/^Choose who leads/);
+    expect(connectList(found).needed).toBeNull();
+    expect(gate(view(crew("claude", false), tool(), leads)).open).toBe(true);
+  });
+  test("the one that was chosen cannot work: it says why, and that another will do", () => {
+    const text = (change: Partial<Tool>) => {
+      const result = gate(view(crew("codex"), tool(), { ...leads, ...change }));
+      expect(result).toMatchObject({ open: false, isYours: true });
+      return result.text;
+    };
+    expect(text({ on: false, state: "off" })).toMatch(/switched off.*another Lead/);
+    expect(text({ on: false, state: "off", isSignedIn: false })).toMatch(/Sign in to Codex/);
+    expect(text({ state: "not_found" })).toMatch(/Install Codex.*another Lead/);
+    expect(text({ on: false, isHeldOff: true })).toContain("ACR_AGENTS_OFF");
+    const looking = { ...view(crew("codex"), { ...leads, on: false }), isChecking: true };
+    expect(gate(looking).isYours).toBe(false);
+  });
+  test("reads who leads, and takes half an answer for none", () => {
+    const leadModels = [{ id: "a", name: "A", isAgreed: 1 }, { id: "b", isAgreed: true }, 3];
+    const found = readConnections({ tools: [{ id: "codex", leadModels }], crew: crew("codex") });
+    expect(found?.crew).toEqual(crew("codex"));
+    expect(found?.tools[0]?.leadModels).toEqual([
+      { id: "a", name: "A", isAgreed: false },
+      { id: "b", name: "b", isAgreed: true },
+    ]);
+    expect(readConnections({ tools: [], crew: { lead: member("codex") } })?.crew).toBeNull();
+    expect(readConnections({ tools: [{ id: "x" }] })).toMatchObject({
+      crew: null,
+      tools: [{ leadModels: [] }],
+    });
   });
 });
 

@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { AgentAdapter } from "../../core/src/agents/adapter.ts";
 import { claudeAdapter } from "../../core/src/agents/claude-adapter.ts";
 import { createCodexAdapter } from "../../core/src/agents/codex-adapter.ts";
+import { createCrew } from "../../core/src/agents/crew.ts";
 import { createConnections } from "../../core/src/agents/connections.ts";
 import { createOpencodeAdapter } from "../../core/src/agents/opencode-adapter.ts";
 import { createAgentRegistry, type AgentRegistry } from "../../core/src/agents/registry.ts";
@@ -15,6 +16,7 @@ import { createLeadChatRunner } from "../../core/src/chat/lead-chat.ts";
 import { PLAN_MODELS, type PlanModel } from "../../core/src/plan/run-planning.ts";
 import { createPreviews } from "../../core/src/preview/previews.ts";
 import { removeOldFolders } from "../../core/src/run/clean-up.ts";
+import { useThinkers } from "../../core/src/runner/run-reader.ts";
 import { createProjects } from "../../core/src/run/projects.ts";
 import { blockTasksFromLastRun, createTaskRunner } from "../../core/src/run/task-runner.ts";
 import { lockDataDir, NewerDatabaseError, openDatabase, type Database } from "../../core/src/storage/db.ts";
@@ -134,7 +136,9 @@ mkdirSync(codexHome, { recursive: true, mode: 0o700 });
 const db = openAppDatabase(join(dataDir, "app.db"));
 const token = randomBytes(32).toString("base64url");
 // Also puts the on/off choices the user saved into effect.
-const connections = createConnections(db, agents, adapters);
+const crew = createCrew(db, adapters, agents);
+useThinkers(db, crew.thinkerFor);
+const connections = createConnections(db, agents, adapters, { crew });
 
 // The project is only where the app begins: the user can choose another one on the page.
 const projects = createProjects(db, {
@@ -146,7 +150,12 @@ const projects = createProjects(db, {
 const scratchDir = join(dataDir, "scratch");
 const worktreesRoot = join(dataDir, "worktrees");
 const lead = createLeadRunner(db, { projectDir, model, agents }, undefined, { scratchDir });
+// Without it nobody has to be careful with its allowance.
+const usesClaude = () =>
+  crew.uses(claudeAdapter.id).length > 0 ||
+  agents.availableIds().some((id) => claudeAdapter.agents.some((agent) => agent.id === id));
 const runner = createTaskRunner(db, {
+  agentsAtOnce: { usesClaude },
   worktreesRoot,
   agents,
   checks: { scratchDir, lead: {} }, // the Lead accepts finished tasks in place of the user
@@ -162,6 +171,7 @@ const planning: PlanningConfig = {
   pausedView: runner.pausedView,
   difference: runner.difference,
   isRetryWaiting: runner.isRetryWaiting,
+  crew,
 };
 // The prompt window and the project chat share it, so only one plan is made at a time.
 const startPlan = createPlanStarter(db, planning);
@@ -257,7 +267,9 @@ for (const { id, reason } of agents.list()) {
   if (reason !== null && agents.switchOf(id)?.chosenOn) console.log(`Agent ${id} cannot be used: ${reason}.`);
 }
 
-console.log(`Planning project: ${projects.current().dir} (model: ${model})`);
+console.log(
+  `Planning project: ${projects.current().dir} (lead: ${crew.view().lead.isChosen ? crew.view().lead.name : model})`,
+);
 // Two pages for the same work; the user takes the one they like. The token is in the #fragment, which
 // browsers never send to servers.
 console.log("Open the app with one of these links. Both show the same project and the same work:");

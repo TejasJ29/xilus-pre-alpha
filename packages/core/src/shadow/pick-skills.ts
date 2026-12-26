@@ -5,7 +5,8 @@ import { readdirSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { InitInfo } from "../runner/record.ts";
 import { clean, cleanDeep } from "../runner/redact.ts";
-import { runAgent, type AgentResult, type RunExtras } from "../runner/run-agent.ts";
+import type { AgentResult, RunExtras } from "../runner/run-agent.ts";
+import { runReader } from "../runner/run-reader.ts";
 import type { Database } from "../storage/db.ts";
 import { saveEvent } from "../storage/events.ts";
 import type { Task } from "../storage/tasks.ts";
@@ -49,6 +50,7 @@ export type PickExtras = RunExtras & {
 // The run must prove, with its init event, that it had no tools and no MCP servers.
 export function noToolsProblem(init: InitInfo | null): string | null {
   if (init === null) return "the shadow agent did not report how it started";
+  if (init.refusal !== undefined) return init.refusal;
   if (init.tools === null) return "the shadow agent did not list its tools";
   if (init.tools.length > 0) return "the shadow agent had tools";
   if (init.mcpServers === null) return "the shadow agent did not list its MCP servers";
@@ -97,7 +99,7 @@ function logSandboxProblem(db: Database, taskId: string, init: InitInfo | null):
 export async function pickSkills(
   db: Database,
   input: PickInput,
-  command = "claude",
+  command?: string,
   extras: PickExtras = {},
 ): Promise<SkillPick> {
   const { task, userGoal, role, emptyDir } = input;
@@ -124,8 +126,9 @@ export async function pickSkills(
     return useDefault("the role's skills could not be read");
   }
 
-  const run = runAgent(
+  const run = runReader(
     db,
+    "helper",
     {
       taskId: task.id,
       agentId: "shadow",

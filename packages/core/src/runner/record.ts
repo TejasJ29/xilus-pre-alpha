@@ -237,7 +237,8 @@ export function toLogEvents(event: ClaudeEvent, ctx: Ctx): NewEvent[] {
 // What the agent says it started with, from the stream's system/init event:
 // `tools` lists its tools and `mcp_servers` the MCP servers it loaded.
 // Missing or odd fields become null, so a caller can treat "unknown" as "not safe".
-export type InitInfo = { tools: string[] | null; mcpServers: number | null };
+// `refusal`: why the run does not count, from another AI than Claude (run-reader.ts).
+export type InitInfo = { tools: string[] | null; mcpServers: number | null; refusal?: string };
 
 export function readInit(event: ClaudeEvent | null | undefined): InitInfo | null {
   if (!isObject(event) || event.type !== "system" || event.subtype !== "init") return null;

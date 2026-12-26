@@ -1829,18 +1829,24 @@ describe("POST /api/plans/:id/start", () => {
 
   test("the connection routes are behind the same token, host and origin checks", async () => {
     let checks = 0;
-    const view = { checkedAt: null, isChecking: true, isWindows: false, tools: [] };
+    const view = { checkedAt: null, isChecking: true, isWindows: false, tools: [], crew: null };
     const { app } = await setup(PORT, undefined, undefined, undefined, agents, {
       view: () => view,
       check: async () => (checks++, view),
       setAgent: () => ({ ok: true }),
       setTool: async () => ({ ok: true }),
+      setMember: async () => ({ ok: true }),
     });
     const routes = [
       { method: "GET" as const, url: "/api/connections" },
       { method: "POST" as const, url: "/api/connections/check", payload: {} },
       { method: "PUT" as const, url: "/api/connections/agents/claude-opus", payload: { on: false } },
       { method: "PUT" as const, url: "/api/connections/tools/opencode", payload: { on: false } },
+      {
+        method: "PUT" as const,
+        url: "/api/connections/crew/lead",
+        payload: { tool: "claude", model: "opus" },
+      },
     ];
     for (const route of routes) {
       const bare = await app.inject({ ...route, headers: goodHost });

@@ -3,7 +3,7 @@
 // copy of the project it is given.
 import { sandboxProblem, type ReviewExtras } from "../review/run-review.ts";
 import { clean } from "../runner/redact.ts";
-import { runAgent } from "../runner/run-agent.ts";
+import { runReader } from "../runner/run-reader.ts";
 import type { Database } from "../storage/db.ts";
 import { saveEvent } from "../storage/events.ts";
 
@@ -21,12 +21,13 @@ export type LeadRun = {
 export async function askLead(
   db: Database,
   { taskId, agentId, prompt, folder }: { taskId: string; agentId: string; prompt: string; folder: string },
-  { command = "claude", extras = {} }: LeadConfig,
+  { command, extras = {} }: LeadConfig,
   onStart: (stop: () => void) => void,
 ): Promise<LeadRun> {
   const { timeoutMs = LEAD_TIME_LIMIT_MS, ...startExtras } = extras;
-  const run = runAgent(
+  const run = runReader(
     db,
+    "lead",
     {
       ...{ taskId, agentId, prompt, timeoutMs },
       cwd: folder,
@@ -46,7 +47,7 @@ export async function askLead(
   const { mayStillRun } = result;
   const isClean = result.exitCode === 0 && !result.isError && !stopped && !result.stopped && !mayStillRun;
   const problem = sandboxProblem(result.init);
-  if (isClean && problem !== null) {
+  if ((isClean || result.init?.refusal !== undefined) && !stopped && problem !== null) {
     try {
       saveEvent(db, { type: "error", taskId, agentId, payload: { kind: "sandbox", reason: problem } });
     } catch (err) {

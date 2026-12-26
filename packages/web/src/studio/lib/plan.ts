@@ -60,8 +60,11 @@ export function footLine(
 }
 
 // What Start uses. `isYours`: code goes to another company, which is something to decide and no side note.
-export function startWords(tasks: PlanTask[]): { text: string; isYours: boolean } {
-  const text = startNote(tasks);
+export function startWords(
+  tasks: PlanTask[],
+  readers?: PlanChoices["readers"],
+): { text: string; isYours: boolean } {
+  const text = startNote(tasks, readers);
   return { text, isYours: text !== startNote([]) };
 }
 

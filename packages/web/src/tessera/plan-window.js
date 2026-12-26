@@ -137,7 +137,7 @@ export function createPlanWindow(page) {
       note: isUnsaved
         ? "Save them or throw them away, then you can approve."
         : isOpen
-          ? startNote(tasks)
+          ? startNote(tasks, choices?.readers)
           : "",
       buttons: isOpen ? decide : "",
     };

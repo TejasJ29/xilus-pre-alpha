@@ -29,6 +29,7 @@ const EXPECTED: Connections = {
   checkedAt: null,
   isChecking: true,
   isWindows: false,
+  crew: null,
   tools: [
     ["claude", "Claude Code"],
     ["opencode", "OpenCode"],
@@ -38,7 +39,14 @@ const EXPECTED: Connections = {
   ].map(([id = "", name = ""]) => ({
     ...{ id, name, maker: "", state: "checking" as const, isSupported: false, isInstalled: null },
     ...{ isSignedIn: null, on: null, isHeldOff: false, version: null, why: null, note: null },
-    ...{ installCommand: null, installUrl: null, signInCommand: null, agents: [], models: null },
+    ...{
+      installCommand: null,
+      installUrl: null,
+      signInCommand: null,
+      agents: [],
+      models: null,
+      leadModels: [],
+    },
   })),
 };
 

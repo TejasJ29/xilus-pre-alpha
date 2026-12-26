@@ -1,33 +1,44 @@
-# Connect your Codex
+# Use Codex
 
-Codex can build steps in this app with your own ChatGPT account. It is off until you switch it on.
+You can use this app with Codex alone, with your own ChatGPT account. **You do not need Claude.** Codex then leads,
+builds, checks the work and talks with you. If you have both, Codex can also just build, or only review.
 
-**You need Claude Code too.** Claude makes the plan, checks the work and talks with you. Codex only builds steps;
-the app cannot run on Codex alone.
+> **Not tested with a real account yet.** So far this only ran with a pretend Codex. Start with a small test project,
+> and look closely at the first results.
 
 ## Steps
 
 1. **Install Codex** with its own installer, not with npm (on Windows the app cannot start the npm version).
    - Windows, in PowerShell: `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"`
    - Mac or Linux: `curl -fsSL https://chatgpt.com/codex/install.sh | sh`
-2. **Restart the app**, so that it finds Codex.
-3. **Open the settings**: Settings > Connectors in Tessera, or Settings > AI tools in Studio.
-4. **Sign in for this app.** Copy the sign-in command that stands under Codex, run it in a terminal, and press
-   **Check again**. Do this also if you use Codex already: this app keeps its own sign-in and leaves yours alone. A
-   plain `codex login` does not count here.
-5. **Switch Codex on**, choose a model, and read what it means. The app then tests for up to a minute whether Codex
-   keeps to its limits.
+2. **Start the app** with `npm start`. If it was running already, restart it, so that it finds Codex.
+3. **Sign in for this app.** The window **Connect your AI** shows a sign-in command under Codex. Copy it, run it in
+   a terminal, and press **Check again**. Do this also if you use Codex already: this app keeps its own sign-in and
+   leaves yours alone. A plain `codex login` does not count here.
+4. **Choose who leads.** Pick one of the models that your Codex offers, and read what it means. The app then tests for up
+   to a minute whether Codex keeps to its limits.
+5. **Start building.** Codex now does every job, with that model.
 
-From then on the Lead prefers Codex for screens, layout and style. You can also give a step to it yourself.
+You can change the rest later in **Settings > Connectors** in Tessera: who reviews, who answers in the chat, and who
+builds.
+
+## With Claude as the Lead
+
+Codex can be an extra builder. Switch it on in **Settings > Connectors**, choose a model and read what it means. The Lead
+then prefers it for screens, layout and style, and you can give a step to it yourself.
 
 ## Good to know
 
-- **It is new.** It was tested with the real Codex 0.180.0 and a pretend AI, never yet with a real account, and not
-  yet on Windows. Start with a small test project and look closely at the first results.
-- **A newer Codex** may be refused until this app has been adapted. That is on purpose.
-- **Your usage at OpenAI** is yours: it counts against your ChatGPT plan, or costs money with an API key. The limits
-  in this app only watch Claude. Your plan may not have every model in the list.
-- **Your code** goes to OpenAI for the steps that Codex works on.
+- **Your code goes to OpenAI**, for everything that Codex does: with Codex as the Lead, that is every plan, step, review
+  and chat about your project.
+- **You pay OpenAI yourself.** The work counts against your ChatGPT plan, or costs money with an API key. The allowance
+  limits in this app only watch Claude, so they do not stop Codex. Your plan may not have every model in the list.
+- **When Codex leads, reviews or chats it can only read.** It gets no tool that changes a file, and the app refuses the
+  work if it tries.
+- **Switched off means off.** Nothing more is sent to Codex then. If it leads, the app waits until you switch it on again
+  or choose another Lead.
+- **A newer Codex** may be refused until this app has been adapted to it. That is on purpose. It was made with Codex
+  0.180.0, and not yet tried on Windows.
 - **A work account** may not work: that has not been tested, and a computer whose Codex settings a company manages is
   refused.
 - **Never share the `data` folder.** Your Codex sign-in is in there.

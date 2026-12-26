@@ -29,7 +29,9 @@ const FAILURES = new Map([
   ["the answer took too long", "This took too long, so it was stopped. Try again, or ask for less at once."],
 ]);
 const NO_ANSWER =
-  "No answer came back. Try again. If it happens again, see if Claude Code still works on this computer.";
+  "No answer came back. Try again. If it happens again, see in the settings whether the AI that answers can still work.";
+// Codex and others are switched off as a whole, and then get no question either.
+const SWITCHED_OFF = /\bis switched off\b/;
 // The runner throws an answer away when the run does not prove that it had no tools (chat-runner.ts).
 const UNPROVEN = /^the run (?:had|used|loaded|did not)/;
 
@@ -38,6 +40,9 @@ export function failureText({ reason, pausedUntil }: Pick<TalkTurn, "reason" | "
   if (pausedUntil !== null) return inLocalTime(reason);
   if (UNPROVEN.test(reason)) {
     return "This answer was thrown away: the app could not be sure that the AI had no access to anything. Try again.";
+  }
+  if (SWITCHED_OFF.test(reason)) {
+    return "The AI that answers here is switched off. Switch it on in the settings, or choose another one there.";
   }
   return FAILURES.get(reason) ?? NO_ANSWER;
 }

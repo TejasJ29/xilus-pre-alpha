@@ -105,9 +105,10 @@ export function createCodexAdapter({ home, model, testServer }: CodexOptions): A
     agents: [{ ...agent, model: model ?? "" }],
     signInFolder: { variable: "CODEX_HOME", path: home },
     modelPick: modelPickWith(settings),
-    launch: ({ prompt, model: chosen }) => {
+    canThink: true,
+    launch: ({ prompt, model: chosen, readOnly }) => {
       const service = { model: chosen, provider };
-      return { args: serverArgs(service), conversation: builderTalk(service, prompt) };
+      return { args: serverArgs(service), conversation: builderTalk(service, prompt, readOnly) };
     },
     createReader: createCodexReader,
     hideAccount,

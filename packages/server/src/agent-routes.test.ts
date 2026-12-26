@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { claudeAdapter } from "../../core/src/agents/claude-adapter.ts";
+import { createCrew } from "../../core/src/agents/crew.ts";
 import { createConnections } from "../../core/src/agents/connections.ts";
 import { KNOWN_TOOLS } from "../../core/src/agents/known-tools.ts";
 import { createAgentRegistry } from "../../core/src/agents/registry.ts";
@@ -14,7 +15,9 @@ function setup(off: string[] = []) {
   const adapter = { ...claudeAdapter, program: process.execPath, versionArgs };
   const registry = createAgentRegistry([adapter], { off });
   const tools = [{ ...KNOWN_TOOLS[0]!, signIn: undefined }];
-  const connections = createConnections(openDatabase(":memory:"), registry, [adapter], { tools });
+  const db = openDatabase(":memory:");
+  const crew = createCrew(db, [adapter], registry);
+  const connections = createConnections(db, registry, [adapter], { tools, crew });
   const app = Fastify();
   registerAgentRoutes(app, registry, connections, (reply, status) => reply.code(status).send({}));
   return app;
@@ -51,6 +54,27 @@ describe("connection routes", () => {
     const held = await put(app, "claude-opus", { on: true });
     expect(held.statusCode).toBe(409);
     expect(held.json().error).toMatch(/ACR_AGENTS_OFF/);
+  });
+
+  it("chooses who leads, and lets the others follow", async () => {
+    const app = setup();
+    await app.inject({ method: "POST", url: "/api/connections/check", payload: {} });
+    const choose = (role: string, payload: object) =>
+      app.inject({ method: "PUT", url: `/api/connections/crew/${role}`, payload });
+    const sonnet = { tool: "claude", model: "sonnet" };
+    for (const payload of [{}, { tool: "claude" }, { follow: false }, { ...sonnet, follow: true }]) {
+      expect((await choose("lead", payload)).statusCode).toBe(400);
+    }
+    expect((await choose("boss", sonnet)).statusCode).toBe(404);
+    expect((await choose("lead", { follow: true })).statusCode).toBe(409);
+    expect((await choose("lead", { ...sonnet, model: "gpt" })).statusCode).toBe(409);
+    expect((await choose("lead", sonnet)).json().crew.lead).toEqual({
+      ...{ ...sonnet, name: "Claude Sonnet", isChosen: true },
+    });
+    expect((await choose("reviewer", { tool: "claude", model: "opus" })).json().crew.reviewer.isChosen).toBe(
+      true,
+    );
+    expect((await choose("reviewer", { follow: true })).json().crew.reviewer.isChosen).toBe(false);
   });
 
   it("switches a whole tool, and refuses what it cannot do with a reason", async () => {

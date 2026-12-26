@@ -85,6 +85,16 @@ describe("who does a step and what it may do", () => {
     expect(mixed.match(/The steps of OpenCode/g)).toHaveLength(1);
   });
 
+  test("before Start with a Codex Lead: nothing is said about Claude", () => {
+    const tasks = [{ assigned_agent: "codex" }];
+    const codex = "Codex (gpt-5.5)";
+    const all = startNote(tasks, { lead: codex, reviewer: codex });
+    expect(all).toMatch(/The steps of Codex, the Lead and the reviewer send .* your own Codex account\.$/);
+    expect(
+      startNote([{ assigned_agent: "claude-opus" }], { lead: codex, reviewer: "Claude Sonnet" }),
+    ).toMatch(/The Lead sends .* Everything else uses your Claude allowance\.$/);
+  });
+
   test("an agent that is gone says so, and what to do", () => {
     expect(fact("Agent", { assigned_agent: "claude-sonnet" })?.text).toMatch(
       /^Claude Sonnet cannot be used now: it is switched off. Pick another one/,

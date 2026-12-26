@@ -433,7 +433,9 @@ describe("input checks", () => {
     const file = join(dir, "file.txt");
 
     writeFileSync(file, "x");
-    await expect(run({ model: "gpt" as "opus" })).rejects.toThrow(/model/);
+    for (const model of ["", "-m", "a b", "a\nb"]) {
+      await expect(run({ model })).rejects.toThrow(/model/);
+    }
     await expect(run({ projectDir: "relative/dir" })).rejects.toThrow(/absolute/);
     await expect(run({ projectDir: join(dir, "missing") })).rejects.toThrow(/directory/);
     await expect(run({ projectDir: file })).rejects.toThrow(/directory/);

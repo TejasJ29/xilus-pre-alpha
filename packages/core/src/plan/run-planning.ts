@@ -10,7 +10,7 @@ import { projectHead } from "../run/project.ts";
 import { addDetachedWorktree, discardWorktree, isUncPath } from "../worktree.ts";
 import type { StartExtras } from "../claude.ts";
 import { clean } from "../runner/redact.ts";
-import { runAgent, type AgentResult } from "../runner/run-agent.ts";
+import { runReader, type ReaderResult } from "../runner/run-reader.ts";
 import { allowancePause, type AllowancePause } from "../storage/allowance.ts";
 import type { Database } from "../storage/db.ts";
 import { latestTaskEvent, saveEvent } from "../storage/events.ts";
@@ -22,13 +22,14 @@ import { buildPlanAgainPrompt, buildPlanPrompt } from "./plan-prompt.ts";
 import { parsePlanText } from "./validate-plan.ts";
 
 export const PLAN_MODELS = ["opus", "sonnet", "haiku"] as const;
+const MODEL_NAME = /^[a-z0-9][\w.-]{0,60}$/i;
 export type PlanModel = (typeof PLAN_MODELS)[number];
 
 // `template` is the id the user chose; the server checks it is a real one.
 export type PlanningInput = {
   goal: string;
   projectDir: string;
-  model: PlanModel;
+  model: string; // one of Claude's, or the model of the AI that leads in its place (agents/crew.ts)
   template?: string;
   team?: PlanTeam | null; // checked already
 };
@@ -56,8 +57,8 @@ function validateInput(input: PlanningInput): void {
     throw new Error(`goal must be 1 to ${MAX_GOAL_LENGTH} characters`);
   }
   if (goal.includes("\0")) throw new Error("goal must not contain NUL characters");
-  if (!(PLAN_MODELS as readonly string[]).includes(model))
-    throw new Error("model must be opus, sonnet or haiku");
+  if (typeof model !== "string" || !MODEL_NAME.test(model))
+    throw new Error("this is not the name of a model");
   // Without a role to give its tasks, no plan could ever be valid: do not start the lead for it.
   if (buildRoleIds(template ?? null, team).length === 0) throw new Error("this template cannot create tasks");
   if (typeof projectDir !== "string" || !isAbsolute(projectDir)) {
@@ -117,12 +118,12 @@ function removeFolder(projectDir: string, folder: string, scratchDir: string): v
 }
 
 // Step 2: run the lead agent, then mark the plan proposed or failed. Never throws for agent problems.
-// `offer` holds the agents the lead may give tasks to. The lead itself is always Claude.
+// `offer` holds the agents the lead may give tasks to.
 export async function executePlan(
   db: Database,
   plan: Plan,
   offer: AgentOffer,
-  command = "claude",
+  command?: string,
   extras: PlanningExtras = {},
 ): Promise<Plan> {
   const { timeoutMs = TIME_LIMIT_MS, onStart, scratchDir, ...startExtras } = extras;
@@ -138,8 +139,9 @@ export async function executePlan(
   // Remembered here too: runAgent ignores a stop once the process has exited.
   let stopRequested = false;
   const askLead = (prompt: string) => {
-    const run = runAgent(
+    const run = runReader(
       db,
+      "lead",
       {
         taskId: `plan:${plan.id}`,
         agentId: "lead",
@@ -197,11 +199,13 @@ export async function executePlan(
 }
 
 // A crash, a stop, a time-out or an error result means no trustworthy plan, whatever the text says.
-function leadFailure(result: AgentResult): string | null {
+function leadFailure(result: ReaderResult): string | null {
   if (result.timedOut) return "the lead agent ran out of time";
   if (result.stopped) return STOPPED;
+  if (result.init?.refusal !== undefined) return `the lead could not work: ${result.init.refusal}`;
   if (result.exitCode !== 0) return "the lead agent did not finish cleanly";
-  if (result.isError) return "the lead agent reported an error";
+  if (result.isError)
+    return `the lead agent reported an error${result.said === null ? "" : `: ${result.said}`}`;
   // Like the reviewer: what it was really started with decides, not what was asked for.
   return sandboxProblem(result.init);
 }
@@ -289,7 +293,7 @@ export async function runPlanning(
   db: Database,
   input: PlanningInput,
   offer: AgentOffer,
-  command = "claude",
+  command?: string,
   extras: PlanningExtras = {},
 ): Promise<Plan> {
   return executePlan(db, createPlanRow(db, input), offer, command, extras);

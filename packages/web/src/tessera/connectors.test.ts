@@ -3,6 +3,8 @@ import { describe, expect, test } from "vitest";
 import { connectFootHtml, connectHtml, connectorsHtml } from "./connectors-view.js";
 import {
   cardOf,
+  crewRows,
+  leadText,
   modelGroups,
   needsQuestion,
   pickOf,
@@ -10,6 +12,7 @@ import {
   problemText,
   questionFor,
   type ConnectorsView,
+  type Crew,
   type ModelOffer,
   type Tool,
 } from "./connectors.ts";
@@ -21,7 +24,7 @@ const agent = (id: string, on = true, reason: string | null = null) => ({
 const claude = (change: Partial<Tool> = {}): Tool => ({
   ...{ id: "claude", name: "Claude Code", maker: "Anthropic", state: "ready", version: "2.1.0", why: null },
   ...{ isSupported: true, isInstalled: true, isSignedIn: true, on: null, isHeldOff: false, note: null },
-  ...{ installCommand: null, installUrl: null, signInCommand: null, models: null },
+  ...{ installCommand: null, installUrl: null, signInCommand: null, models: null, leadModels: [] },
   agents: [agent("opus"), agent("haiku")],
   ...change,
 });
@@ -55,7 +58,9 @@ describe("a card", () => {
     const shown = card(claude());
     expect(shown.badge).toEqual({ text: "Ready", tone: "good" });
     expect(shown.facts.map(({ value }) => value)).toEqual(["Yes, version 2.1.0", "Yes", "Yes"]);
-    expect(shown.text).toMatch(/always work with Claude, also with a model you switch off/);
+    expect(shown.text).toMatch(
+      /^The Lead, the reviewer and the chat work with Claude Code, also with a model/,
+    );
     expect([shown.guide, shown.toolSwitch]).toEqual([null, null]);
     expect(shown.agents.map(({ isLocked }) => isLocked)).toEqual([false, false]);
   });
@@ -112,7 +117,7 @@ describe("a card", () => {
     const held = { state: "off", isHeldOff: true, isInstalled: null } as const;
     const off = agent("opus", false, "the ACR_AGENTS_OFF setting keeps it switched off");
     const shown = card(claude({ ...held, agents: [off] }));
-    expect(shown.text).toMatch(/ACR_AGENTS_OFF.*The Lead, the chat and the reviewer still use it/);
+    expect(shown.text).toMatch(/ACR_AGENTS_OFF.*The Lead, the reviewer and the chat still use it/);
     expect(shown.agents[0]).toMatchObject({ isLocked: true, hint: expect.stringMatching(/setting/) });
     expect(card(opencode(held)).toolSwitch).toEqual({ on: false, isLocked: true });
   });
@@ -216,7 +221,13 @@ test("a problem is a whole sentence", () => {
 
 describe("the page", () => {
   const page = (tool: Tool, change: object = {}) => {
-    const view: ConnectorsView = { checkedAt: "x", isChecking: false, isWindows: true, tools: [tool] };
+    const view: ConnectorsView = {
+      checkedAt: "x",
+      isChecking: false,
+      isWindows: true,
+      tools: [tool],
+      crew: null,
+    };
     const rest = { isLooking: false, loadProblem: null, asking: null, copied: null };
     const sets = { sending: new Set(), problems: new Map(), opened: new Set() };
     return connectorsHtml({ view, ...rest, ...sets, ...change }) as string;
@@ -254,7 +265,10 @@ describe("the page", () => {
 
 describe("the window to connect an AI", () => {
   const state = (...tools: Tool[]) => ({
-    ...{ view: { checkedAt: null, isChecking: false, isWindows: false, tools }, loadProblem: null },
+    ...{
+      view: { checkedAt: null, isChecking: false, isWindows: false, tools, crew: null },
+      loadProblem: null,
+    },
     ...{ isLooking: false, asking: null, sending: new Set(), problems: new Map() },
     ...{ copied: null, opened: new Set() },
   });
@@ -313,5 +327,127 @@ describe("the window to connect an AI", () => {
   test("shows names from programs as text", () => {
     const html: string = connectHtml(state(claude({ name: "<img src=x>" })));
     expect(html).not.toContain("<img");
+  });
+});
+
+describe("who leads", () => {
+  const claudeModels = ["opus", "sonnet"].map((id) => ({ id, name: `Claude ${id}`, isAgreed: true }));
+  const leader = claude({ leadModels: claudeModels });
+  const other = (change: Partial<Tool> = {}) =>
+    codex({ leadModels: [{ id: "gpt-5.5", name: "gpt-5.5", isAgreed: false }], ...change });
+  const crewOf = (tool: string, model: string, isChosen = true): Crew => {
+    const one = { tool, model, name: `${tool} ${model}`, isChosen };
+    return { lead: one, reviewer: { ...one, isChosen: false }, chat: { ...one, isChosen: false } };
+  };
+  const state = (crew: Crew, tools: Tool[], change: object = {}) => ({
+    ...{ view: { checkedAt: null, isChecking: false, isWindows: false, tools, crew }, loadProblem: null },
+    ...{ isLooking: false, asking: null, sending: new Set(), problems: new Map() },
+    ...{ copied: null, opened: new Set() },
+    ...change,
+  });
+  const radios = (html: string) =>
+    [...html.matchAll(/role="radio" aria-checked="(\w+)"[^>]*data-id="([^"]+)" data-model="([^"]+)"/g)].map(
+      (found) => found.slice(1),
+    );
+  const asking = { id: "codex", picked: "gpt-5.5", role: "lead" };
+
+  test("the window asks only that, and only offers who can lead", () => {
+    const html: string = connectHtml(state(crewOf("claude", "opus", false), [opencode(), leader, other()]));
+    expect(html).toContain("Who leads?");
+    expect(html).toContain("Until you do, claude opus leads");
+    expect(radios(html)).toEqual([
+      ["false", "claude", "opus"],
+      ["false", "claude", "sonnet"],
+      ["false", "codex", "gpt-5.5"],
+    ]);
+    expect(html).not.toContain("OpenCode");
+    expect(html).not.toMatch(/role="checkbox"|connector-agree/);
+    expect(html).toMatch(/later in Settings, under Connectors/);
+    expect(radios(connectHtml(state(crewOf("claude", "sonnet"), [leader])))[1]![0]).toBe("true");
+  });
+
+  test("with only Codex, it comes first and nothing says that Claude is needed", () => {
+    const gone = claude({ ...missing, leadModels: claudeModels });
+    const html: string = connectHtml(state(crewOf("claude", "opus", false), [gone, other()]));
+    const names = [...html.matchAll(/<section aria-label="([^"]+)"/g)].map((found) => found[1]);
+    expect(names).toEqual(["Codex", "Claude Code"]);
+    expect(html).toMatch(/One AI is enough/);
+    expect(html).not.toMatch(/[Nn]eeded|needs it|[Nn]othing works without/);
+    expect(radios(html)).toHaveLength(1);
+    expect(html).not.toContain('data-command="install it"');
+    const foot: string = connectFootHtml(state(crewOf("claude", "opus", false), [gone, other()]));
+    expect(foot).toContain("Choose who leads");
+  });
+
+  test("not signed in: a button for the steps, and no models", () => {
+    const out = other({ isSignedIn: false, signInCommand: "codex login", leadModels: [] });
+    const folded = state(crewOf("claude", "opus", false), [out]);
+    expect(connectHtml(folded)).toContain('aria-label="Sign in: Codex"');
+    expect(connectHtml({ ...folded, opened: new Set(["codex"]) })).toContain('data-command="codex login"');
+  });
+
+  test("a model without a yes is asked about first, in the place where it was chosen", () => {
+    const html: string = connectHtml(state(crewOf("claude", "opus"), [leader, other()], { asking }));
+    expect(html).toContain("Let Codex lead?");
+    expect(html).not.toContain('id="connector-model"');
+    expect(radios(html).filter(([isOn]) => isOn === "true")).toEqual([["true", "codex", "gpt-5.5"]]);
+    const { points, canAgree } = questionFor(other(), "gpt-5.5", "lead");
+    expect(points[0]).toMatch(/project's code.*plans.*reviews and chats.*"OpenAI".*building too/);
+    expect(points.slice(1)).toEqual(questionFor(other(), "gpt-5.5").points.slice(1));
+    expect(canAgree).toBe(true);
+    expect(questionFor(other({ on: true }), "gpt-5.5", "lead").points[0]).not.toContain("building too");
+    expect(questionFor(other(), "gpt-5.5", "reviewer").title).toBe("Let Codex review?");
+    expect(questionFor(other(), "gpt-5.5", "chat").points[0]).toMatch(/What you write/);
+  });
+
+  test("a Lead whose tool is switched off is not lit, so that a press switches it on", () => {
+    const off = other({ on: false });
+    const view = state(crewOf("codex", "gpt-5.5"), [leader, off]).view;
+    expect(radios(connectHtml(state(view.crew, view.tools))).every(([isOn]) => isOn === "false")).toBe(true);
+    expect(leadText(view)).toMatch(/cannot lead now: Codex is switched off/);
+    expect(cardOf(off, view).text).toMatch(/The Lead, the reviewer and the chat cannot work until/);
+  });
+
+  test("with a Codex Lead, all of Claude's agents may be off", () => {
+    const one = claude({ agents: [agent("opus")] });
+    const withCodex = { isWindows: false, crew: crewOf("codex", "gpt-5.5") };
+    expect(cardOf(one, withCodex).agents[0]).toMatchObject({ isLocked: false, hint: null });
+    expect(cardOf(one, withCodex).text).not.toContain("Lead");
+    expect(cardOf(one, { isWindows: false, crew: crewOf("claude", "opus") }).agents[0]!.isLocked).toBe(true);
+  });
+
+  test("the settings have a list for each job, and only the Lead cannot follow", () => {
+    const crew = crewOf("claude", "opus");
+    crew.reviewer = { tool: "codex", model: "gpt-5.5", name: "Codex", isChosen: true };
+    const html: string = connectorsHtml(state(crew, [leader, other({ on: true, state: "ready" })]));
+    expect(html.match(/<select id="connector-crew-/g)).toHaveLength(3);
+    expect(html.match(/Same as the Lead/g)).toHaveLength(2);
+    expect(html).toContain('<option value="claude:opus" selected');
+    expect(html).toContain('<option value="codex:gpt-5.5" selected');
+    expect(html).toContain('data-action="connector-agent"');
+    const asked: string = connectorsHtml(
+      state(crew, [leader, other()], { asking: { ...asking, role: "chat" } }),
+    );
+    expect(asked.match(/Let Codex answer the chat\?/g)).toHaveLength(2); // its name and its title
+    expect(asked).not.toContain('id="connector-model"');
+  });
+
+  test("a model that is gone stays named, and says that it cannot work", () => {
+    const signedOut = other({ leadModels: [], isSignedIn: false, on: true });
+    const crew = crewOf("codex", "old");
+    expect(crewRows({ crew, tools: [signedOut] })[0]!.problem).toBe("you are not signed in to Codex");
+    expect(connectorsHtml(state(crew, [signedOut]))).toMatch(
+      /value="codex:old" selected disabled>codex old<.*It cannot work now/s,
+    );
+  });
+
+  test("shows names from programs as text", () => {
+    const evil = `"><img src=x>`;
+    const bad = other({ name: evil, maker: evil, leadModels: [{ id: evil, name: evil, isAgreed: false }] });
+    const crew = crewOf("codex", evil);
+    for (const draw of [connectHtml, connectorsHtml]) {
+      const html: string = draw(state(crew, [bad], { asking: { ...asking, picked: evil } }));
+      expect(html).not.toContain("<img");
+    }
   });
 });

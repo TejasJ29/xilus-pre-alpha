@@ -5,7 +5,7 @@ import { isAbsolute } from "node:path";
 import type { StartExtras } from "../claude.ts";
 import type { InitInfo } from "../runner/record.ts";
 import { clean, cleanDeep } from "../runner/redact.ts";
-import { runAgent } from "../runner/run-agent.ts";
+import { runReader } from "../runner/run-reader.ts";
 import type { Database } from "../storage/db.ts";
 import { saveEvent, type NewEvent } from "../storage/events.ts";
 import { getTask, hasControlChars } from "../storage/tasks.ts";
@@ -89,6 +89,7 @@ export function parseVerdict(resultText: string | null): Verdict {
 // event says what it had; if that is missing or shows more, its verdict cannot be trusted.
 export function sandboxProblem(init: InitInfo | null): string | null {
   if (init === null) return "the run did not report how it started";
+  if (init.refusal !== undefined) return init.refusal;
   if (init.tools === null) return "the run did not list its tools";
   if (init.tools.some((tool) => !READ_ONLY_TOOLS.has(tool))) {
     return "the run had tools other than Read, Grep and Glob";
@@ -141,7 +142,7 @@ function validate(input: FolderInput): void {
 export async function runReview(
   db: Database,
   input: ReviewInput,
-  command = "claude",
+  command?: string,
   extras: ReviewExtras = {},
 ): Promise<ReviewResult> {
   validate(input);
@@ -169,7 +170,7 @@ export async function runReview(
 export async function runPlanReview(
   db: Database,
   input: PlanReviewInput,
-  command = "claude",
+  command?: string,
   extras: ReviewExtras = {},
 ): Promise<ReviewResult> {
   validate(input);
@@ -183,12 +184,13 @@ type Review = Pick<PlanReviewInput, "logId" | "facts" | "worktreePath" | "commit
 async function review(
   db: Database,
   { logId, facts, prompt, worktreePath, commit }: Review,
-  command: string,
+  command: string | undefined,
   extras: ReviewExtras,
 ): Promise<ReviewResult> {
   const { timeoutMs = REVIEW_TIME_LIMIT_MS, onStart, ...startExtras } = extras;
-  const run = runAgent(
+  const run = runReader(
     db,
+    "reviewer",
     {
       taskId: logId,
       agentId: "reviewer",
@@ -237,7 +239,9 @@ async function review(
   }
   const trusted = exitedCleanly && !mayStillRun && !result.isError && problem === null;
   const verdict = trusted ? parseVerdict(result.resultText) : "unclear";
-  const findings = clean(result.resultText ?? "");
+  // Without an answer the user reads why there is none, if the tool said so.
+  const why = result.init?.refusal ?? result.said;
+  const findings = clean(result.resultText ?? (why === null ? "" : `The reviewer could not work: ${why}`));
 
   save({
     type: "review_result",

@@ -78,7 +78,14 @@ export type ModelPick = {
   ownCompany: string; // its models may work without a sign-in
 };
 
-export type BuilderJob = { prompt: string; cwd: string; model: string };
+export type BuilderJob = {
+  prompt: string;
+  cwd: string;
+  model: string;
+  // For the Lead and the reviewer (runner/run-reader.ts): only tools that read. Only for a tool that gets its
+  // files from the app, which refuses the others whatever the adapter does.
+  readOnly?: boolean;
+};
 
 // What a proof works with. `ownDir` is a folder of the app, outside the worktree: empty before the first
 // question, and removed after the run.
@@ -124,9 +131,11 @@ export type AgentAdapter = {
   createReader: () => LimitsReader;
   // Takes out what the tool's own error messages say about the user's account, before they are saved.
   hideAccount?: (text: string) => string;
-  // The Lead, the chat and the reviewer use this tool, whatever is switched off here. So one of its
-  // agents has to stay on.
+  // While the Lead is one of its models, it works whatever is switched off here, and one of the tool's
+  // agents has to stay on. It has a switch for each of them and none for the whole tool.
   canLead?: boolean;
+  // It can also be the Lead, the reviewer or the chat, if the user chooses it (agents/crew.ts).
+  canThink?: boolean;
   // For a tool whose sign-in lies beside its settings: a folder of the app, so that a run takes nothing from
   // the settings the user has for their own work. The variable tells the tool where it is. The user signs in
   // there with the tool's own command, and the app never opens what the tool keeps in it.

@@ -8,7 +8,8 @@ import { sandboxProblem } from "../review/run-review.ts";
 import { cleanTyped } from "../run/findings.ts";
 import { pauseText } from "../run/pausing.ts";
 import { clean, holdsKey } from "../runner/redact.ts";
-import { runAgent, type AgentResult, type RunExtras } from "../runner/run-agent.ts";
+import type { RunExtras } from "../runner/run-agent.ts";
+import { runReader, type ReaderResult } from "../runner/run-reader.ts";
 import { allowancePause } from "../storage/allowance.ts";
 import type { Projects } from "../run/projects.ts";
 import type { Database } from "../storage/db.ts";
@@ -187,10 +188,11 @@ function readChat(db: Database, chatId: string, answering: boolean): LeadChat | 
 const newestProposal = (turns: LeadTurn[]) =>
   turns.findLast((turn) => turn.answer?.proposal)?.answer?.proposal ?? null;
 
-function failureOf(result: AgentResult): string | null {
+function failureOf(result: ReaderResult): string | null {
   if (result.timedOut) return "the answer took too long";
+  if (result.init?.refusal !== undefined) return `the Lead could not work: ${result.init.refusal}`;
   if (result.exitCode !== 0) return "the Lead did not finish cleanly";
-  if (result.isError) return "the Lead reported an error";
+  if (result.isError) return `the Lead reported an error${result.said === null ? "" : `: ${result.said}`}`;
   if (result.mayStillRun) return "the Lead may not have ended";
   return null;
 }
@@ -200,7 +202,7 @@ type Crew = Pick<LeadChat, "template" | "team" | "project">;
 type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createLeadChatRunner(db: Database, config: LeadChatConfig): LeadChatRunner {
-  const { projects, scratchDir, command = "claude", extras, model = LEAD_CHAT_MODEL } = config;
+  const { projects, scratchDir, command, extras, model = LEAD_CHAT_MODEL } = config;
   const { timeoutMs = CHAT_TIME_LIMIT_MS } = config;
   if (!isAbsolute(scratchDir)) throw new Error("scratchDir must be an absolute path");
   const running = new Map<string, Running>();
@@ -241,7 +243,7 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     return result;
   }
 
-  function saveAnswer(chatId: string, crew: Crew, result: AgentResult, stopReason: string | null): void {
+  function saveAnswer(chatId: string, crew: Crew, result: ReaderResult, stopReason: string | null): void {
     if (stopReason !== null) return saveFailure(chatId, stopReason);
     // Like the planner: what the run was really started with decides, not what was asked for.
     const toolProblem = sandboxProblem(result.init);
@@ -285,8 +287,9 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       autoAgents: team?.autoAgents === true,
       plans: planIdsOf(db, chatId).slice(-PLANS_TOLD).map(config.describePlan),
     });
-    const run = runAgent(
+    const run = runReader(
       db,
+      "lead",
       {
         taskId: leadRunTaskId(chatId),
         agentId: "lead",

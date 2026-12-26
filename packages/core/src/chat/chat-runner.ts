@@ -9,7 +9,9 @@ import { claudeLaunch, type RunOptions } from "../claude.ts";
 import { createClaudeReader, readInit, type InitInfo } from "../runner/record.ts";
 import { clean } from "../runner/redact.ts";
 import { pauseText } from "../run/pausing.ts";
+import { sandboxProblem } from "../review/run-review.ts";
 import { runProgram, type RunExtras, type RunResult } from "../runner/run-agent.ts";
+import { modelFor, otherThinker, runReader, type ReaderResult } from "../runner/run-reader.ts";
 import { chatTaskId, listChatEvents, listChatStarts } from "../storage/chats.ts";
 import { allowancePause } from "../storage/allowance.ts";
 import type { Database } from "../storage/db.ts";
@@ -165,10 +167,13 @@ function failureOf(result: RunResult, problem: string | null): string | null {
   return null;
 }
 
+// `refusal`: why it was not started, or stopped by the app. That says more than how the program ended.
+type ChatEnd = { result: RunResult; problem: string | null; refusal?: string };
+type ChatRun = { stop: () => void; done: Promise<ChatEnd> };
 type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
-  const { chatsDir, command = "claude", extras, timeoutMs = CHAT_TIME_LIMIT_MS } = config;
+  const { chatsDir, command, extras, timeoutMs = CHAT_TIME_LIMIT_MS } = config;
   if (!isAbsolute(chatsDir)) throw new Error("chatsDir must be an absolute path");
   const running = new Map<string, Running>();
   let closed = false;
@@ -237,19 +242,35 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
       run.stop();
     };
     // An agent with tools must not go on working, even if nobody would see its answer.
-    const reader = createChatReader(stopRun);
-    const run = runProgram(
-      db,
-      { taskId: chatTaskId(chatId), agentId: "chat", cwd, timeoutMs },
-      { launch: () => claudeLaunch(options), reader },
-      command,
-      extras,
-    );
+    const run = command === undefined && otherThinker(db, "chat") !== null ? askOther() : askClaude();
+
+    // Another AI than Claude gets the read-only tools it needs to start at all, in this empty folder.
+    function askOther(): ChatRun {
+      const limits = { taskId: chatTaskId(chatId), agentId: "chat", timeoutMs };
+      const { stop, done } = runReader(db, "chat", { ...options, ...limits });
+      const problemOf = ({ init, said }: ReaderResult) => sandboxProblem(init) ?? said;
+      return {
+        stop,
+        done: done.then((result) => ({ result, problem: problemOf(result), refusal: result.init?.refusal })),
+      };
+    }
+    function askClaude(): ChatRun {
+      const reader = createChatReader(stopRun);
+      const model = command === undefined ? modelFor(db, "chat", CHAT_MODEL) : CHAT_MODEL;
+      const { stop, done } = runProgram(
+        db,
+        { taskId: chatTaskId(chatId), agentId: "chat", cwd, timeoutMs },
+        { launch: () => claudeLaunch({ ...options, model }), reader },
+        command ?? "claude",
+        extras,
+      );
+      return { stop, done: done.then((result) => ({ result, problem: reader.problem() })) };
+    }
 
     const done = run.done
-      .then((result) => {
+      .then(({ result, problem, refusal }) => {
         if (stopReason !== null) return saveFailure(chatId, stopReason);
-        const failure = failureOf(result, reader.problem());
+        const failure = refusal ?? failureOf(result, problem);
         // Claude can refuse in the middle of an answer.
         const pause = failure === null ? null : allowancePause(db);
         if (pause !== null) return saveFailure(chatId, pauseText(pause), pause.until);

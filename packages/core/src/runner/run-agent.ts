@@ -576,6 +576,9 @@ export function runBuilder(
   command: string,
   extras: RunExtras = {},
 ): AgentRun<BuilderResult> {
+  if (job.readOnly === true && adapter.proof?.startsApart !== true) {
+    throw new Error("this tool cannot be held to only reading");
+  }
   let refusal: string | null = null;
   const onRefusal = (reason: string) => (refusal = questionProblem({ kind: "broken", reason }));
   const launch = () => adapter.launch(job);
@@ -598,6 +601,9 @@ export function runBuilder(
   async function run(): Promise<BuilderResult> {
     if (!proof.isSafe) return proof.notRun(NOT_PROVEN);
     try {
+      // The Lead with a tool that is off: it is not even started for the proof.
+      const isOff = job.readOnly === true ? (opts.whyNotNow?.() ?? null) : null;
+      if (isOff !== null) return proof.notRun(isOff);
       const proven = await proof.prove();
       if (!("values" in proven)) return proven;
       if (proof.isStopped()) return proof.notRun(null);
@@ -616,7 +622,7 @@ export function runBuilder(
           settings: proven,
           strictOutput: true,
           startsIn: startFolder(place, adapter.proof!),
-          doFileWork: createFileTools(job.cwd),
+          doFileWork: createFileTools(job.cwd, { readOnly: job.readOnly === true }),
         },
         { launch, reader },
         command,

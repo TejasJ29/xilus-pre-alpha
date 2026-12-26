@@ -28,6 +28,7 @@ export const claudeAdapter: AgentAdapter = {
   program: "claude",
   versionArgs: ["--version"],
   canLead: true,
+  canThink: true,
   agents: [
     { id: "claude-opus", name: "Claude Opus", bestFor: "hard design or risky work", model: "opus" },
     { id: "claude-sonnet", name: "Claude Sonnet", bestFor: "normal building", model: "sonnet" },

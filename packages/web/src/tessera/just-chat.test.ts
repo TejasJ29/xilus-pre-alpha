@@ -36,6 +36,9 @@ describe("a chat that only talks", () => {
 test("why there is no answer, without words of the code", () => {
   expect(failureText(failed("stopped by the user"))).toBe("You stopped this answer.");
   expect(failureText(failed("no answer was saved: the run was cut off"))).toMatch(/app was closed/);
+  expect(failureText(failed("Codex is switched off, so nothing is sent to its company"))).toMatch(
+    /Switch it on/,
+  );
   expect(failureText(failed("the answer took too long"))).toMatch(/took too long/);
   for (const reason of [
     "the run had tools",

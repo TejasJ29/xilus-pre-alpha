@@ -3,6 +3,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Connections, SwitchResult } from "../../core/src/agents/connections.ts";
+import { CREW_ROLES } from "../../core/src/agents/crew.ts";
 import type { AgentRegistry } from "../../core/src/agents/registry.ts";
 
 export type ConnectionActions = Connections;
@@ -19,6 +20,12 @@ const toolBody = z.union([
     model: z.string().min(1).max(200).optional(),
     hasAgreed: z.boolean().optional(),
   }),
+]);
+
+const modelName = z.string().min(1).max(200);
+const memberBody = z.union([
+  z.strictObject({ follow: z.literal(true) }),
+  z.strictObject({ tool: z.string().regex(AGENT_ID), model: modelName, hasAgreed: z.boolean().optional() }),
 ]);
 
 export function registerAgentRoutes(
@@ -49,6 +56,16 @@ export function registerAgentRoutes(
     const body = switchBody.safeParse(request.body);
     if (!body.success) return fail(reply, 400);
     return answer(reply, connections.setAgent(id, body.data.on));
+  });
+
+  // Who leads, reviews and chats. As slow as switching on a tool, for the same reason.
+  app.put("/api/connections/crew/:role", { bodyLimit: MAX_BODY_BYTES }, async (request, reply) => {
+    const { role } = request.params as { role: string };
+    const known = CREW_ROLES.find((one) => one === role);
+    if (known === undefined) return fail(reply, 404);
+    const body = memberBody.safeParse(request.body);
+    if (!body.success) return fail(reply, 400);
+    return answer(reply, await connections.setMember(known, "follow" in body.data ? null : body.data));
   });
 
   // A whole tool. Switching one on can take a while: it may have to prove its limits first.

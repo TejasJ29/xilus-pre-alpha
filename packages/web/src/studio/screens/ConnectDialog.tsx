@@ -91,13 +91,15 @@ export function ConnectDialog({ view, onClose }: { view: Connections; onClose: (
         </p>
         {needed ? (
           <section>
-            <h3>1. {needed.name}: the app needs it</h3>
+            <h3>1. {needed.name}: it leads the work</h3>
             <Needed tool={needed} view={view} />
           </section>
         ) : null}
         {extras.length > 0 ? (
           <section>
-            <h3>2. More builders, if you like</h3>
+            <h3>
+              {needed ? "2. More builders, if you like" : "Your AI tools. One that can lead is enough."}
+            </h3>
             <ul>
               {extras.map((tool) => (
                 <Extra key={tool.id} tool={tool} view={view} />

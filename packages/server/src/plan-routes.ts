@@ -4,6 +4,8 @@ import { basename } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { AgentRegistry } from "../../core/src/agents/registry.ts";
+import type { Crew } from "../../core/src/agents/crew.ts";
+import { modelFor } from "../../core/src/runner/run-reader.ts";
 import { planChoices } from "../../core/src/plan/plan-choices.ts";
 import { approvePlan, editPlan, rejectPlan, type Refusal } from "../../core/src/plan/plan-decision.ts";
 import {
@@ -63,6 +65,7 @@ export type PlanningConfig = {
   // What a step's finished work changes. The Lead in the project chat gets it, to explain a decision.
   difference?: TaskRunner["difference"];
   isRetryWaiting?: TaskRunner["isRetryWaiting"];
+  crew?: Pick<Crew, "view">; // who leads and reviews; without it Claude
   // main.ts shares one with the project chat, so only one plan is made at a time.
   startPlan?: PlanStarter;
 };
@@ -93,7 +96,7 @@ export type LeadRunner = {
 export function createLeadRunner(
   db: Database,
   config: Pick<PlanningConfig, "projectDir" | "model" | "agents">,
-  command = "claude",
+  command?: string,
   extras: Omit<PlanningExtras, "onStart"> = {},
 ): LeadRunner {
   let current: { stop: () => void; done: Promise<unknown> } | null = null;
@@ -106,7 +109,8 @@ export function createLeadRunner(
     projectDir = config.projectDir,
   ): StartedPlanning {
     if (closed) throw new Error("the server is shutting down");
-    const { model } = config;
+    // The one that really makes it, when the user has chosen who leads.
+    const model = command === undefined ? modelFor(db, "lead", config.model) : config.model;
     const plan = createPlanRow(db, { goal, projectDir, model, template, team });
     let stop: () => void = () => {};
     const done = executePlan(db, plan, config.agents.offer(), command, {
@@ -462,7 +466,7 @@ export function registerPlanRoutes(
   app.get("/api/plans/:id/choices", async (request, reply) => {
     const { id } = request.params as { id: string };
     const plan = PLAN_ID.test(id) ? getPlan(db, id) : null;
-    return plan === null ? fail(reply, 404) : planChoices(plan, planning.agents);
+    return plan === null ? fail(reply, 404) : planChoices(plan, planning.agents, planning.crew?.view());
   });
 
   // The same checks as above for all three decisions: JSON only, a well-formed id, a strict body.

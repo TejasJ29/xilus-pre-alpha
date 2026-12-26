@@ -10,9 +10,12 @@ steps, agents build them, and nothing goes into your project without your yes.
 
 1. **[Node](https://nodejs.org) 22.18 or newer.** It brings npm with it.
 2. **[Git](https://git-scm.com).**
-3. **[Claude Code](https://code.claude.com/docs), signed in with your own account.** Run `claude` once in a terminal
-   and sign in. Claude makes the plans, checks the work and talks with you, so the app needs it.
-4. If you like, **Codex** as an extra builder with your own ChatGPT account: see [CODEX.md](CODEX.md).
+3. **One AI, with your own account.** One of these is enough, and you can use both:
+   - **[Claude Code](https://code.claude.com/docs).** Run `claude` once in a terminal and sign in.
+   - **Codex**, with your ChatGPT account: see [CODEX.md](CODEX.md). It is new here, and so far only tested with a
+     pretend Codex, never with a real account.
+
+OpenCode can build steps too, but it cannot lead, so OpenCode alone is not enough.
 
 ## Start it
 
@@ -25,8 +28,11 @@ npm start
 ```
 
 The first start takes a minute or two, because it installs the packages. Then the app opens in your browser. The
-window **Connect your AI** shows what is ready and what is left to do. On
-Windows you can also double-click `start.cmd`.
+window **Connect your AI** shows what is ready and what is left to do. On Windows you can also double-click `start.cmd`.
+
+You only choose **who leads**: for example Claude Opus, or a model of your Codex. The Lead makes the plans and talks with
+you. Who reviews, who answers in the chat and who builds is set for you. You can change it later in **Settings >
+Connectors**.
 
 Keep the terminal open while you use the app. **Ctrl+C** stops it.
 
@@ -71,7 +77,9 @@ is committed on `main`. Without that script every step is blocked, because the a
 
 ## Good to know
 
-- **It uses your own Claude plan.** Every plan, step and review counts against your limits.
+- **It uses your own Claude or ChatGPT plan.** Every plan, step and review counts against your limits. The allowance
+  limits in this app only watch Claude.
+- **Your code goes to the company of the AI you use**: Anthropic for Claude, OpenAI for Codex.
 - **The checks run code that the agents wrote**, on your computer and with your rights. Only use it for projects and
   goals you trust.
 - **The links in the terminal hold a key to the app.** Do not share them. Every start makes new ones.
@@ -84,6 +92,7 @@ is committed on `main`. Without that script every step is blocked, because the a
 |---|---|
 | "Port 4317 is already in use" | The app may already be running in another terminal. Or set `ACR_PORT` to another number, such as 4318. |
 | Claude cannot be used | Run `claude` in a terminal, sign in, and restart the app. Update it with `claude update`. |
+| Codex cannot be used | See [CODEX.md](CODEX.md). It needs a sign-in of its own for this app. |
 | "the project has no "check" script" | See "Use it on your own project" above. |
 | The preview speaks of a "server program" | Your app has a file called `app.js`, `main.js` or `server.js`. For a simple web page you can ignore this. |
 

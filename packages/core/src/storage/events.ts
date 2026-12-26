@@ -20,6 +20,7 @@ export const EVENT_TYPES = [
   "lead_decision", // the Lead accepts a finished task, sends it back or asks the user (team/lead-decision.ts)
   "approval_mode_set", // who accepts finished tasks: the Lead or the user (approval-mode.ts)
   "agents_at_once_set", // how many agents may work at the same time (agents-at-once.ts)
+  "crew_chosen", // which AI leads, reviews or chats (agents/crew.ts)
   "project_chosen", // which project new chats and plans are about (projects.ts)
   "team_message", // what the agents of a plan say to each other through the app (messages.ts)
   "review_result",

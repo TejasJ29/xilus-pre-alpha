@@ -4,10 +4,16 @@
 import { inLocalTime } from "../../tessera/allowance.ts";
 import {
   cardOf,
+  CREW_ROLES,
+  isLeading,
+  jobsOf,
+  jobsText,
   type ConnectorsView,
+  type Crew,
   type Guide,
   type Tone,
   type Tool as SharedTool,
+  type ToolContext,
 } from "../../tessera/connectors.ts";
 
 const STATES = [
@@ -69,6 +75,29 @@ function readModels(value: unknown): ToolModels | null {
   };
 }
 
+function readLeadModels(value: unknown): Tool["leadModels"] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((model: unknown) =>
+    isRecord(model) && typeof model.id === "string"
+      ? [{ id: model.id, name: text(model.name) || model.id, isAgreed: model.isAgreed === true }]
+      : [],
+  );
+}
+
+// All three or nothing: half an answer would name the wrong one.
+function readCrew(value: unknown): Crew | null {
+  if (!isRecord(value)) return null;
+  const members = CREW_ROLES.flatMap((role) => {
+    // eslint-disable-next-line security/detect-object-injection -- one of three names
+    const member = value[role];
+    if (!isRecord(member) || typeof member.tool !== "string" || typeof member.model !== "string") return [];
+    const { tool, model } = member;
+    return [{ tool, model, name: text(member.name) || model, isChosen: member.isChosen === true }];
+  });
+  const [lead, reviewer, chat] = members;
+  return members.length === 3 ? { lead: lead!, reviewer: reviewer!, chat: chat! } : null;
+}
+
 // Null when the answer is not what was agreed. A state this page does not know counts as "coming later",
 // so a newer server never makes a tool look ready by mistake.
 export function readConnections(data: unknown): Connections | null {
@@ -94,6 +123,7 @@ export function readConnections(data: unknown): Connections | null {
         signInCommand: textOrNull(value.signInCommand),
         agents: Array.isArray(value.agents) ? value.agents.flatMap(readAgent) : [],
         models: readModels(value.models),
+        leadModels: readLeadModels(value.leadModels),
       },
     ];
   });
@@ -102,19 +132,27 @@ export function readConnections(data: unknown): Connections | null {
     isChecking: data.isChecking === true,
     isWindows: data.isWindows === true,
     tools,
+    crew: readCrew(data.crew),
   };
 }
 
 // The end of a look, and of the proof that a tool keeps its limits, is no event: the page has to ask again.
 export const isMoving = ({ isChecking, tools }: Connections) =>
   isChecking || tools.some(({ state, models }) => state === "checking" || models?.isProving === true);
-// The Lead, the chat and the reviewer work with this one, so nothing goes without it. It has a switch for each
-// of its agents and none for the whole.
-export const isNeeded = ({ isSupported, on }: Tool) => isSupported && on === null;
-// For the window "Connect your AI": the tool nothing works without, and the others this app can give work to.
-export function connectList({ tools }: Pick<Connections, "tools">): { needed: Tool | null; extras: Tool[] } {
+const CANNOT_LEAD: ToolState[] = ["not_found", "cannot_start", "needs_sign_in"];
+// The tool the Lead works with, so nothing goes without it. While nobody has chosen, the usual one counts only
+// if it can work: otherwise another is as good.
+export const isNeeded = (tool: Tool, crew?: Crew | null) =>
+  tool.isSupported &&
+  isLeading(tool, crew) &&
+  (!crew || crew.lead.isChosen || !CANNOT_LEAD.includes(tool.state));
+// For the window "Connect your AI": the tool that leads, and the others this app can give work to.
+export function connectList({ tools, crew }: { tools: Tool[]; crew?: Crew | null }): {
+  needed: Tool | null;
+  extras: Tool[];
+} {
   const supported = tools.filter(({ isSupported }) => isSupported);
-  const needed = supported.find(isNeeded) ?? null;
+  const needed = supported.find((tool) => isNeeded(tool, crew)) ?? null;
   // Codex first: more people have an account that includes it.
   const extras = supported.filter((tool) => tool !== needed);
   return { needed, extras: extras.toSorted((a, b) => Number(b.id === "codex") - Number(a.id === "codex")) };
@@ -172,10 +210,10 @@ function asSentence(value: string): string {
 
 const TONES: Record<Tone, ToolLook["tone"]> = { good: "good", warn: "you", bad: "problem", quiet: "plain" };
 
-export function toolLook(tool: Tool, view: Pick<Connections, "isWindows">): ToolLook {
+export function toolLook(tool: Tool, view: ToolContext): ToolLook {
   const { badge } = cardOf(tool, view);
   // The lamp is only for what the user has to do. A tool that nobody needs may be missing.
-  const tone = badge.tone === "warn" && !isNeeded(tool) ? "plain" : TONES[badge.tone];
+  const tone = badge.tone === "warn" && !isNeeded(tool, view.crew) ? "plain" : TONES[badge.tone];
   const isBusy = tool.state === "checking" || tool.models?.isProving === true;
   return {
     presence: isBusy
@@ -194,7 +232,7 @@ export function toolLook(tool: Tool, view: Pick<Connections, "isWindows">): Tool
 // switches and the models, is on the page "AI tools".
 export type StartWords = ToolLook & { text: string; workers: string[]; guide: Guide | null };
 
-export function startWords(tool: Tool, view: Pick<Connections, "isWindows">): StartWords {
+export function startWords(tool: Tool, view: ToolContext): StartWords {
   const card = cardOf(tool, view);
   const { state, models, agents, isHeldOff } = tool;
   const say = (words: string, more: Partial<StartWords> = {}): StartWords => ({
@@ -205,11 +243,15 @@ export function startWords(tool: Tool, view: Pick<Connections, "isWindows">): St
   if (state === "checking") return say("Looking for it on this computer.");
   if (!tool.isSupported) return say("This app cannot give it work yet. You do not have to do anything.");
   if (isHeldOff || models?.isProving) return say(card.text);
-  if (isNeeded(tool)) {
+  if (isNeeded(tool, view.crew)) {
     if (state !== "ready") return say(card.text, { guide: card.guide });
     const why = tool.why === null ? "" : `${sentence(tool.why)} `;
-    return say(`${why}The Lead, the chat and the reviewer work with it. These can build:`, {
-      workers: agents.filter(({ on, available }) => on && available).map(({ name }) => name),
+    const jobs = jobsOf(tool, view.crew);
+    const lead = `${jobsText(jobs)} ${jobs.length === 1 ? "works" : "work"} with it.`;
+    return say(`${why}${lead} These can build:`, {
+      workers: agents
+        .filter(({ on, available }) => on && available)
+        .map(({ name }) => (card.model === null ? name : `${name} (${card.model})`)),
       guide: card.guide,
     });
   }
@@ -220,7 +262,9 @@ export function startWords(tool: Tool, view: Pick<Connections, "isWindows">): St
         : say("It can build too, with this model:", { workers: [card.model] });
     case "off":
       return say(
-        models?.agreed ? "You switched it off." : "It is here, and stays off until you switch it on.",
+        models === null || models.agreed
+          ? "You switched it off."
+          : "It is here, and stays off until you switch it on.",
       );
     case "not_found":
       return say("It is not on this computer. You do not need it, and can add it at any time.");
@@ -240,17 +284,32 @@ export function gate(connections: Connections | null): Gate {
   const wait = (words: string): Gate => ({ open: false, isYours: false, text: words });
   const yours = (words: string): Gate => ({ open: false, isYours: true, text: words });
   if (connections === null) return wait("");
+  const { crew } = connections;
   // Without it there is no Lead to talk to, whoever else could build.
-  const needed = connections.tools.find(isNeeded);
+  const needed = connections.tools.find((tool) => isLeading(tool, crew));
   if (needed === undefined) return wait("The app does not know any AI tool it can work with.");
+  if (crew !== null && !crew.lead.isChosen && CANNOT_LEAD.includes(needed.state)) {
+    return yours("Choose who leads. One AI is enough.");
+  }
+  const other = crew === null ? "" : " Or choose another Lead.";
   switch (needed.state) {
     case "not_found":
-      return yours(`Install ${needed.name}, then start the app again. Nothing works without it.`);
+      return yours(
+        `Install ${needed.name}, then start the app again.${crew === null ? " Nothing works without it." : other}`,
+      );
     case "cannot_start":
-      return yours(`${needed.name} has to start before anything can be built.`);
+      return yours(`${needed.name} has to start before anything can be built.${other}`);
     case "needs_sign_in":
-      return yours(`Sign in to ${needed.name}, then check again.`);
+      return yours(`Sign in to ${needed.name}, then check again.${other}`);
   }
+  // Switched off, nothing is sent to it, also not by the Lead.
+  if (needed.on === false && !needed.models?.isProving && !isMoving(connections)) {
+    if (needed.isHeldOff) return yours(`The ACR_AGENTS_OFF setting keeps ${needed.name} off.${other}`);
+    return needed.isSignedIn === false
+      ? yours(`Sign in to ${needed.name}, then check again.${other}`)
+      : yours(`${needed.name} leads, but it is switched off. Switch it on.${other}`);
+  }
+  if (needed.on === false) return wait("Still looking.");
   const ready = readyAgents(connections).length;
   if (ready > 0) {
     const words = ready === 1 ? "1 agent can work for you." : `${ready} agents can work for you.`;

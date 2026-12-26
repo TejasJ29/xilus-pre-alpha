@@ -372,7 +372,7 @@ export function Work(props: WorkProps) {
         </div>
       </header>
       <Problem>{topProblem}</Problem>
-      {isProposed && !isUnsaved ? <StartNote tasks={run.plan.tasks ?? []} /> : null}
+      {isProposed && !isUnsaved ? <StartNote tasks={run.plan.tasks ?? []} choices={choices.choices} /> : null}
       {isUnsaved ? (
         <Unsaved
           isProposed={isProposed}
@@ -466,8 +466,8 @@ export function Work(props: WorkProps) {
 }
 
 // Beside Start, and never behind something to open: what it costs, and to whom the code goes.
-function StartNote({ tasks }: { tasks: PlanTask[] }) {
-  const { text, isYours } = startWords(tasks);
+function StartNote({ tasks, choices }: { tasks: PlanTask[]; choices: Choices["choices"] }) {
+  const { text, isYours } = startWords(tasks, choices?.readers);
   return <p className={`work-note${isYours ? " tone-you" : " note"}`}>{text}</p>;
 }
 

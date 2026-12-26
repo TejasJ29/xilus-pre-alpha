@@ -141,12 +141,30 @@ export const othersOf = ({ readers }: PlanChoices): Fact[] => [
   },
 ];
 
-// Beside the button that starts the plan.
-export function startNote(tasks: Pick<PlanTask, "assigned_agent">[]): string {
+// The company's tool in the name of a reader, such as "Codex (gpt-5.5)". Null: it is Claude.
+const otherTool = (name: string) => (/^Claude\b/.test(name) ? null : name.replace(/ \(.*$/, ""));
+
+// Beside the button that starts the plan. `readers`: once they are known.
+export function startNote(
+  tasks: Pick<PlanTask, "assigned_agent">[],
+  readers?: PlanChoices["readers"],
+): string {
   const ids = tasks.map((task) => task.assigned_agent).filter((id) => !isClaude(id));
-  const others = [...new Set(ids.map((id) => agentOf(id).agentLabel))].join(" and ");
-  if (others === "") return "Starting lets agents work, which uses your Claude allowance.";
-  return `Starting lets agents work. The steps of ${others} send your project's code to another company, and any costs go through your own ${others} account. Everything else uses your Claude allowance.`;
+  const builders = [...new Set(ids.map((id) => agentOf(id).agentLabel))];
+  const lead = readers ? otherTool(readers.lead) : null;
+  const reviewer = readers ? otherTool(readers.reviewer) : null;
+  const all = [...new Set([...builders, ...[lead, reviewer].filter((name) => name !== null)])].join(" and ");
+  if (all === "") return "Starting lets agents work, which uses your Claude allowance.";
+  const who = [
+    ...(builders.length > 0 ? [`the steps of ${builders.join(" and ")}`] : []),
+    ...(lead === null ? [] : ["the Lead"]),
+    ...(reviewer === null ? [] : ["the reviewer"]),
+  ];
+  const last = who.pop()!;
+  const senders = who.length === 0 ? last : `${who.join(", ")} and ${last}`;
+  const isOne = who.length === 0 && builders.length === 0;
+  const isAll = tasks.length > 0 && ids.length === tasks.length && lead !== null && reviewer !== null;
+  return `Starting lets agents work. ${senders.charAt(0).toUpperCase()}${senders.slice(1)} ${isOne ? "sends" : "send"} your project's code to another company, and any costs go through your own ${all} account.${isAll ? "" : " Everything else uses your Claude allowance."}`;
 }
 
 // The line under a step in the closed state.

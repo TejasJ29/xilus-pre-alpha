@@ -75,7 +75,9 @@ function computerFits({ totalMemory, processors }: Computer): Count {
   ]);
 }
 
-function allowanceFits({ windows, limits }: Pick<Allowance, "windows" | "limits">, spare: number): Count {
+function allowanceFits({ allowance, usesClaude = true }: CountFacts, spare: number): Count {
+  if (!usesClaude) return { agents: MOST_AGENTS, why: "most" };
+  const { windows, limits } = allowance;
   // Claude does not always report both windows, so one is enough.
   const known = windows.filter(({ percent }) => percent !== null);
   if (known.length === 0) return { agents: WITHOUT_READING, why: "allowance_unknown" };
@@ -93,16 +95,18 @@ export type CountFacts = {
   computer: Computer;
   allowance: Pick<Allowance, "windows" | "limits">;
   working: number; // agents that work now
+  usesClaude?: boolean; // false: its allowance does not matter
 };
 
 // `toGoUp`: only what also fits with something to spare.
-export function automaticCount({ computer, allowance, working }: CountFacts, toGoUp = false): Count {
+export function automaticCount(facts: CountFacts, toGoUp = false): Count {
+  const { computer, working } = facts;
   // Free now, and what the agents that work hold of it at the least: so the number does not go up while
   // they are only starting. Never below those that work, whose tests take a lot for a moment.
   const free = computer.freeMemory + working * AGENT_AT_LEAST - KEEP_FREE - (toGoUp ? SPARE_MEMORY : 0);
   return smallest([
     computerFits(computer),
-    allowanceFits(allowance, toGoUp ? SPARE_PERCENT : 0),
+    allowanceFits(facts, toGoUp ? SPARE_PERCENT : 0),
     { agents: Math.max(working, fits(free)), why: "free_memory" },
   ]);
 }
@@ -125,6 +129,7 @@ export type AgentCount = {
 };
 
 export type AgentCountOptions = {
+  usesClaude?: () => boolean;
   // Only for tests.
   setting?: AgentsSetting; // until the user chooses one, in place of "auto"
   computer?: () => Computer;
@@ -136,7 +141,8 @@ export function createAgentCount(db: Database, options: AgentCountOptions = {}):
   let last: Count | null = null; // of "auto"
 
   function lookAuto(working: number): Count {
-    const facts = { computer: computer(), allowance: readAllowance(db), working };
+    const usesClaude = options.usesClaude?.() ?? true;
+    const facts = { computer: computer(), allowance: readAllowance(db), working, usesClaude };
     const down = automaticCount(facts);
     const up = automaticCount(facts, true);
     if (last === null || last.agents >= down.agents) return down;

@@ -21,13 +21,23 @@ export type Tool = {
   signInCommand: string | null;
   agents: { id: string; name: string; on: boolean; available: boolean; reason: string | null }[];
   models: { offers: ModelOffer[]; agreed: string | null; ownCompany: string; isProving: boolean } | null;
+  // What it can lead, review or chat with. `isAgreed`: the user need not be asked before.
+  leadModels: { id: string; name: string; isAgreed: boolean }[];
 };
+
+export const CREW_ROLES = ["lead", "reviewer", "chat"] as const;
+export type CrewRole = (typeof CREW_ROLES)[number];
+// `isChosen` false: nobody chose, so it is the usual one, or the reviewer and the chat go with the Lead.
+export type Member = { tool: string; model: string; name: string; isChosen: boolean };
+export type Crew = Record<CrewRole, Member>;
 export type ConnectorsView = {
   checkedAt: string | null;
   isChecking: boolean;
   isWindows: boolean;
   tools: Tool[];
+  crew: Crew | null; // null: this server cannot say, and then it is the tool without a switch of its own
 };
+export type ToolContext = { isWindows: boolean; crew?: Crew | null };
 
 export type Tone = "good" | "warn" | "bad" | "quiet";
 export type Step = { text: string; command?: string };
@@ -47,9 +57,37 @@ export type Card = {
 export const INTRO =
   "Your AI tools on this computer. The app never installs anything, never signs in for you and never asks for a password or key.";
 export const SWITCHES_MEAN =
-  "A switch counts for new steps at once. A step that has already begun goes on with Claude, also after a fix. With OpenCode or Codex switched off, nothing new is sent to it: only what is running now may end. Press Stop on a step to end it now.";
-const LEAD_USES =
-  "The Lead, the chat and the reviewer always work with Claude, also with a model you switch off here. The switches decide who can get new steps, and one of them has to stay on.";
+  "A switch counts for new steps at once. A step that a Claude agent has begun goes on, also after a fix. With OpenCode or Codex switched off, nothing new is sent to it, whatever job it has: only what is running now may end. Press Stop on a step to end it now.";
+
+const ROLE_NAMES: Record<CrewRole, string> = { lead: "Lead", reviewer: "reviewer", chat: "chat" };
+// What this tool does beside building.
+export function jobsOf(tool: Pick<Tool, "id" | "isSupported" | "on">, crew: Crew | null = null): CrewRole[] {
+  if (crew === null) return tool.isSupported && tool.on === null ? [...CREW_ROLES] : [];
+  // eslint-disable-next-line security/detect-object-injection -- one of three names
+  return CREW_ROLES.filter((role) => crew[role].tool === tool.id);
+}
+export const isLeading = (tool: Pick<Tool, "id" | "isSupported" | "on">, crew?: Crew | null) =>
+  jobsOf(tool, crew).includes("lead");
+
+// "The Lead, the reviewer and the chat". Null: nobody.
+export function jobsText(jobs: CrewRole[]): string | null {
+  // eslint-disable-next-line security/detect-object-injection -- the same
+  const names = jobs.map((role) => `the ${ROLE_NAMES[role]}`);
+  const last = names.pop();
+  if (last === undefined) return null;
+  const all = names.length === 0 ? last : `${names.join(", ")} and ${last}`;
+  return all.charAt(0).toUpperCase() + all.slice(1);
+}
+const works = (jobs: CrewRole[]) => (jobs.length === 1 ? "works" : "work");
+
+// For a tool with a switch for each of its agents.
+function switchesText(tool: Tool, crew: Crew | null | undefined): string {
+  const jobs = jobsOf(tool, crew);
+  const who = jobsText(jobs);
+  if (who === null) return "The switches decide which of its agents can get new steps.";
+  const stay = jobs.includes("lead") ? ", and one of them has to stay on" : "";
+  return `${who} ${works(jobs)} with ${tool.name}, also with a model you switch off here. The switches decide who can get new steps${stay}.`;
+}
 
 const sentence = (text: string) => {
   const full = text.charAt(0).toUpperCase() + text.slice(1);
@@ -143,11 +181,15 @@ function signInGuide(tool: Tool, isWindows: boolean) {
   };
 }
 
-function textOf(tool: Tool): string {
+function textOf(tool: Tool, crew?: Crew | null): string {
   const { name, state, models, why } = tool;
+  const jobs = jobsOf(tool, crew);
+  const who = jobsText(jobs);
   if (state === "checking") return "The app is looking at this tool.";
   if (tool.isHeldOff) {
-    const lead = tool.on === null ? " The Lead, the chat and the reviewer still use it." : "";
+    const uses = jobs.length === 1 ? "still uses it" : "still use it";
+    const lead =
+      who === null ? "" : tool.on === null ? ` ${who} ${uses}.` : ` ${who} cannot work until then.`;
     return `The ACR_AGENTS_OFF setting keeps ${name} off. Take it out of that setting and restart the app to use the switches here.${lead}`;
   }
   if (!tool.isSupported) {
@@ -166,17 +208,26 @@ function textOf(tool: Tool): string {
     }
     if (models.offers.length === 0) return why ?? "It did not say which models there are.";
     if (state === "ready") {
-      return `${name} can get new steps. The Lead prefers it for ${jobOf(tool)}.`;
+      const more = who === null ? "" : ` ${who} ${works(jobs)} with it too.`;
+      return `${name} can get new steps. The Lead prefers it for ${jobOf(tool)}.${more}`;
+    }
+    if (who !== null) {
+      return `${name} is switched off. ${who} cannot work until you switch it on, or choose another AI for that.`;
     }
     return models.agreed === null
       ? `${name} is off until you switch it on. First you see what it means and choose a model.`
       : `You switched ${name} off. It gets no new steps.`;
   }
-  if (state === "off") return `All of its agents are off, so nobody can get new steps. Switch one on.`;
-  return why ? `${why} ${LEAD_USES}` : LEAD_USES;
+  if (state === "off") {
+    return isLeading(tool, crew)
+      ? "All of its agents are off, so nobody can get new steps. Switch one on."
+      : `All of its agents are off, so they get no new steps.${who === null ? "" : ` ${who} still ${works(jobs)} with it.`}`;
+  }
+  const text = switchesText(tool, crew);
+  return why ? `${why} ${text}` : text;
 }
 
-export function cardOf(tool: Tool, view: Pick<ConnectorsView, "isWindows">): Card {
+export function cardOf(tool: Tool, view: ToolContext): Card {
   const isInstallable = tool.state === "not_found" || tool.state === "cannot_start";
   const guide = isInstallable ? installGuide(tool, view.isWindows) : signInGuide(tool, view.isWindows);
   const { models, isHeldOff, on, state } = tool;
@@ -184,10 +235,12 @@ export function cardOf(tool: Tool, view: Pick<ConnectorsView, "isWindows">): Car
   // Off is always possible. On only when there is something to switch on.
   const canGoOn = isUsable && !isHeldOff && (models === null || models.offers.length > 0);
   const onCount = tool.agents.filter((agent) => agent.on).length;
+  // While it leads, the Lead needs somebody to give work to.
+  const isLast = onCount === 1 && isLeading(tool, view.crew);
   return {
     badge: badgeOf(tool),
     facts: factsOf(tool),
-    text: textOf(tool),
+    text: textOf(tool, view.crew),
     note: !tool.isSupported || isInstallable || on === false ? tool.note : null,
     guide,
     toolSwitch: on === null ? null : { on, isLocked: models?.isProving === true || (!on && !canGoOn) },
@@ -200,23 +253,23 @@ export function cardOf(tool: Tool, view: Pick<ConnectorsView, "isWindows">): Car
             name: agent.name,
             on: agent.on,
             // The server says no to this as well; here the user sees it before the press.
-            isLocked: agent.on ? onCount === 1 : agent.reason?.includes("ACR_AGENTS_OFF") === true,
-            hint: hintOf(agent, onCount),
+            isLocked: agent.on ? isLast : agent.reason?.includes("ACR_AGENTS_OFF") === true,
+            hint: hintOf(agent, isLast),
           })),
     model: on ? (models?.agreed ?? null) : null,
     canChangeModel: canGoOn,
   };
 }
 
-function hintOf({ on, reason }: Tool["agents"][number], onCount: number): string | null {
-  if (on && onCount === 1) return "The last one that is on, so it has to stay on.";
+function hintOf({ on, reason }: Tool["agents"][number], isLast: boolean): string | null {
+  if (on && isLast) return "The last one that is on, so it has to stay on.";
   return reason?.includes("ACR_AGENTS_OFF") ? "Kept off by the ACR_AGENTS_OFF setting." : null;
 }
 
 // ---------------------------------------------------------------------------------------------
 // The window "Connect your AI": a list to tick
 // ---------------------------------------------------------------------------------------------
-// `isOn` null: it has no tick of its own, because nothing works without it. `setup`: the button for what the
+// `isOn` null: it has no tick of its own, only one for each of its agents. `setup`: the button for what the
 // user has to do before it can be ticked.
 export type Choice = {
   isOn: boolean | null;
@@ -226,7 +279,7 @@ export type Choice = {
   text: string;
 };
 
-export function pickOf(tool: Tool, view: Pick<ConnectorsView, "isWindows">): Choice {
+export function pickOf(tool: Tool, view: ToolContext): Choice {
   const { state, on, isHeldOff, isSignedIn, models } = tool;
   const card = cardOf(tool, view);
   const isBusy = state === "checking" || models?.isProving === true;
@@ -255,6 +308,63 @@ export function pickOf(tool: Tool, view: Pick<ConnectorsView, "isWindows">): Cho
       ? "Off. It gets no new steps."
       : `Ready to add. The Lead would prefer it for ${jobOf(tool)}.`,
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Who leads, who reviews and who chats
+// ---------------------------------------------------------------------------------------------
+// Codex names its models only when the user is signed in, so before that nothing else tells that it can.
+export const canEverLead = (tool: Tool) => tool.isSupported && (tool.leadModels.length > 0 || isCodex(tool));
+// It can be chosen now. The switches of Claude's agents, and the setting for them, are only about building.
+export const canLeadNow = ({ leadModels, state, isSignedIn, isHeldOff, on }: Tool) =>
+  leadModels.length > 0 &&
+  (state === "ready" || state === "off") &&
+  isSignedIn !== false &&
+  !(isHeldOff && on !== null);
+
+// Null: it can work. Otherwise why not, as the end of a sentence.
+export function memberProblem({ tool: id }: Member, tools: Tool[]): string | null {
+  const tool = tools.find((one) => one.id === id);
+  if (tool === undefined) return "this app does not know that AI";
+  if (tool.state === "checking") return null;
+  if (tool.state === "not_found") return `${tool.name} is not on this computer`;
+  if (tool.state === "cannot_start") return `${tool.name} does not start`;
+  if (tool.state === "needs_sign_in" || tool.isSignedIn === false)
+    return `you are not signed in to ${tool.name}`;
+  if (tool.on === false) return `${tool.name} is switched off`;
+  return null;
+}
+
+// The line under "Who leads?".
+export function leadText({ crew, tools }: Pick<ConnectorsView, "crew" | "tools">): string {
+  if (crew === null) return "";
+  const { lead } = crew;
+  const problem = memberProblem(lead, tools);
+  if (lead.isChosen)
+    return problem === null ? `${lead.name} leads.` : `${lead.name} cannot lead now: ${problem}.`;
+  return problem === null
+    ? `Pick one. Until you do, ${lead.name} leads.`
+    : "Pick one. One AI is enough: it does everything until you choose more.";
+}
+
+export const ONE_IS_ENOUGH =
+  "You only have to choose who leads. Who builds, reviews and chats goes along with that, and you can change it later in Settings, under Connectors.";
+export const CREW_MEANS =
+  "The reviewer and the plain chat go with the Lead until you choose for them. With a Claude Lead, that means Claude's smaller models.";
+
+export type CrewRow = { role: CrewRole; title: string; text: string; member: Member; problem: string | null };
+export function crewRows({ crew, tools }: Pick<ConnectorsView, "crew" | "tools">): CrewRow[] {
+  if (crew === null) return [];
+  const row = (role: CrewRole, title: string, text: string): CrewRow => {
+    // eslint-disable-next-line security/detect-object-injection -- one of three names
+    const member = crew[role];
+    return { role, title, text, member, problem: memberProblem(member, tools) };
+  };
+  return [
+    row("lead", "Lead", "Talks with you about the project, makes the plans and answers the agents."),
+    row("reviewer", "Reviewer", "Reads every finished step before you see it."),
+    row("chat", "Just chat", "Answers in the chat that has no project."),
+  ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -293,16 +403,47 @@ export const companyBehind = (tool: string, company: string, isOwn: boolean): st
 
 export type Question = { title: string; points: string[]; button: string; canAgree: boolean };
 
-// `picked`: the id of the chosen model, "" while there is none.
-export function questionFor(tool: Tool, picked: string): Question {
+// In place of the first point and the title, when it is asked to do more than build.
+function jobQuestion(
+  tool: Tool,
+  role: CrewRole,
+  who: string,
+): Pick<Question, "title" | "button"> & { sees: string } {
+  const { name } = tool;
+  if (role === "chat") {
+    return {
+      title: `Let ${name} answer the chat?`,
+      button: `OK, let ${name} answer`,
+      sees: `What you write in the plain chat goes to another company: ${name} sends it to ${who}.`,
+    };
+  }
+  if (role === "reviewer") {
+    return {
+      title: `Let ${name} review?`,
+      button: `OK, let ${name} review`,
+      sees: `Another company's AI will see your project's code: ${name} reads every finished step and sends what it reads to ${who}.`,
+    };
+  }
+  const builds = tool.on === true ? "" : " It is switched on for building too.";
+  return {
+    title: `Let ${name} lead?`,
+    button: `OK, let ${name} lead`,
+    sees: `Another company's AI will see your project's code: ${name} makes the plans, and also reviews and chats until you choose others for that. It sends what it reads, and what you write, to ${who}.${builds}`,
+  };
+}
+
+// `picked`: the id of the chosen model, "" while there is none. `role`: not for building, but for this job.
+export function questionFor(tool: Tool, picked: string, role?: CrewRole): Question {
   const { name, models } = tool;
   const offer = models?.offers.find(({ id }) => id === picked);
   const who =
     offer === undefined
       ? "the company behind the model you choose"
       : companyBehind(name, offer.company, offer.company === models?.ownCompany);
+  const job = role === undefined ? null : jobQuestion(tool, role, who);
   const points = [
-    `Another company's AI will see your project's code: ${name} sends the files it works on to ${who}.`,
+    job?.sees ??
+      `Another company's AI will see your project's code: ${name} sends the files it works on to ${who}.`,
     `So far this app was only tested with ${name} and a pretend AI, never with a real one. Look closely at its first results.`,
   ];
   if (isCodex(tool)) {
@@ -327,6 +468,7 @@ export function questionFor(tool: Tool, picked: string): Question {
       `${price} You pay it through your own ${name} account. The allowance limits in this app only watch Claude.`,
     );
   }
+  if (job !== null) return { title: job.title, points, button: job.button, canAgree: offer !== undefined };
   const isOn = tool.on === true;
   return {
     title: isOn ? `Choose another model for ${name}` : `Switch on ${name}?`,

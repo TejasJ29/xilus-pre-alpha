@@ -339,13 +339,16 @@ const WORK = new Map<string, Work>([
   ["edit_file", editFile],
 ]);
 
-// `root`: the agent's own copy of the project. Made anew for each run. The answer never throws.
-export function createFileTools(root: string): DoFileWork {
+// `root`: the agent's own copy of the project. Made anew for each run. The answer never throws. `readOnly`: for
+// who may change nothing, whatever its program was told.
+export function createFileTools(root: string, { readOnly = false } = {}): DoFileWork {
   const written: Written = { chars: 0 };
   return async ({ tool, input }) => {
     try {
       const work = WORK.get(tool);
-      if (work === undefined || !isAbsolute(root)) return { ok: false, text: "There is no such tool." };
+      const isForbidden = readOnly && CHANGES_FILES.has(tool);
+      if (work === undefined || isForbidden || !isAbsolute(root))
+        return { ok: false, text: "There is no such tool." };
       return { ok: true, text: await work(root, input, written) };
     } catch (err) {
       // An error of the system names a folder of this computer.
