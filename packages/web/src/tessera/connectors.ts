@@ -122,6 +122,7 @@ function installGuide(tool: Tool, isWindows: boolean): Guide | null {
 // Codex works for one company, and only with a sign-in that belongs to this app. OpenCode has models of its
 // own, which work without one.
 const isCodex = ({ id }: Pick<Tool, "id">) => id === "codex";
+const jobOf = (tool: Tool) => (isCodex(tool) ? "screens, layout and style" : "documentation");
 
 function signInGuide(tool: Tool, isWindows: boolean) {
   const { signInCommand: command, state, name, models, isSignedIn } = tool;
@@ -165,8 +166,7 @@ function textOf(tool: Tool): string {
     }
     if (models.offers.length === 0) return why ?? "It did not say which models there are.";
     if (state === "ready") {
-      const work = isCodex(tool) ? "screens, layout and style" : "documentation";
-      return `${name} can get new steps. The Lead prefers it for ${work}.`;
+      return `${name} can get new steps. The Lead prefers it for ${jobOf(tool)}.`;
     }
     return models.agreed === null
       ? `${name} is off until you switch it on. First you see what it means and choose a model.`
@@ -211,6 +211,50 @@ export function cardOf(tool: Tool, view: Pick<ConnectorsView, "isWindows">): Car
 function hintOf({ on, reason }: Tool["agents"][number], onCount: number): string | null {
   if (on && onCount === 1) return "The last one that is on, so it has to stay on.";
   return reason?.includes("ACR_AGENTS_OFF") ? "Kept off by the ACR_AGENTS_OFF setting." : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The window "Connect your AI": a list to tick
+// ---------------------------------------------------------------------------------------------
+// `isOn` null: it has no tick of its own, because nothing works without it. `setup`: the button for what the
+// user has to do before it can be ticked.
+export type Choice = {
+  isOn: boolean | null;
+  isLocked: boolean;
+  isBusy: boolean;
+  setup: "Install" | "Sign in" | "Fix" | null;
+  text: string;
+};
+
+export function pickOf(tool: Tool, view: Pick<ConnectorsView, "isWindows">): Choice {
+  const { state, on, isHeldOff, isSignedIn, models } = tool;
+  const card = cardOf(tool, view);
+  const isBusy = state === "checking" || models?.isProving === true;
+  const isSignedOut = state === "needs_sign_in" || isSignedIn === false;
+  const setup =
+    isBusy || isHeldOff
+      ? null
+      : state === "not_found"
+        ? "Install"
+        : state === "cannot_start"
+          ? "Fix"
+          : isSignedOut
+            ? "Sign in"
+            : null;
+  // What is on can always be taken off again.
+  const isLocked = card.toolSwitch === null || card.toolSwitch.isLocked || (!on && setup !== null);
+  const say = (text: string): Choice => ({ isOn: on, isLocked, isBusy, setup, text });
+  if (isBusy || isHeldOff || state === "cannot_start") return say(card.text);
+  if (setup === "Install") return say("Not on this computer yet.");
+  if (setup === "Sign in") return say("On this computer, but you are not signed in.");
+  if (on === null) return say("Leads the work, answers the chat and reviews. Tick who may build:");
+  if (models?.offers.length === 0) return say(card.text);
+  if (on) return say(`Gets new steps. The Lead prefers it for ${jobOf(tool)}.`);
+  return say(
+    models?.agreed
+      ? "Off. It gets no new steps."
+      : `Ready to add. The Lead would prefer it for ${jobOf(tool)}.`,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------

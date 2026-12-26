@@ -5,6 +5,7 @@ import {
   cardOf,
   modelGroups,
   needsQuestion,
+  pickOf,
   priceText,
   problemText,
   questionFor,
@@ -273,6 +274,41 @@ describe("the window to connect an AI", () => {
     expect(connectHtml(state(signedOut))).toContain('data-command="claude auth login"');
     expect(connectFootHtml(state(signedOut))).toContain("Not now");
     expect(connectFootHtml(state(claude()))).toContain("Start building");
+  });
+  test("what is here has a tick, and what is missing a button for the next step", () => {
+    const pick = (tool: Tool) => {
+      const { isOn, isLocked, setup } = pickOf(tool, { isWindows: false });
+      return [isOn, isLocked, setup];
+    };
+    expect(pick(claude())).toEqual([null, true, null]);
+    expect(pick(codex())).toEqual([false, false, null]);
+    expect(pick(codex(missing))).toEqual([false, true, "Install"]);
+    expect(pick(codex({ isSignedIn: false }))).toEqual([false, true, "Sign in"]);
+    expect(pick(codex({ state: "cannot_start" }))).toEqual([false, true, "Fix"]);
+    // Who is signed out later can still take it off.
+    expect(pick(codex({ on: true, state: "needs_sign_in", isSignedIn: false }))).toEqual([
+      true,
+      false,
+      "Sign in",
+    ]);
+    expect(pick(codex({ isHeldOff: true }))).toEqual([false, true, null]);
+    expect(pick(codex({ state: "checking" }))[2]).toBeNull();
+  });
+  test("each Claude agent has a tick, and the last one stays", () => {
+    const html: string = connectHtml(state(claude({ agents: [agent("opus"), agent("haiku", false)] })));
+    const ticks = [
+      ...html.matchAll(/role="checkbox" aria-checked="(\w+)"[^>]*data-id="(\w+)"\s+(disabled)?/g),
+    ];
+    expect(ticks.map((found) => found.slice(1))).toEqual([
+      ["true", "opus", "disabled"],
+      ["false", "haiku", undefined],
+    ]);
+    expect(html).toContain("The last one that is on");
+  });
+  test("the steps for an extra tool stay folded until its button is pressed", () => {
+    const folded = state(claude(), codex(missing));
+    expect(connectHtml(folded)).not.toContain('data-command="install it"');
+    expect(connectHtml({ ...folded, opened: new Set(["codex"]) })).toContain('data-command="install it"');
   });
   test("shows names from programs as text", () => {
     const html: string = connectHtml(state(claude({ name: "<img src=x>" })));

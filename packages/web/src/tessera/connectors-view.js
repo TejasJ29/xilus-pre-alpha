@@ -6,20 +6,14 @@ import {
   INTRO,
   modelGroups,
   needsQuestion,
+  pickOf,
   priceText,
   problemText,
   questionFor,
   SWITCHES_MEAN,
 } from "./connectors.ts";
 import { escapeHtml } from "./design.js";
-import {
-  connectList,
-  gate,
-  isMoving,
-  isNeeded,
-  offersConnect,
-  startWords,
-} from "../studio/lib/connections.ts";
+import { connectList, gate, isMoving, offersConnect } from "../studio/lib/connections.ts";
 import { readSaved, writeSaved } from "../studio/lib/saved.ts";
 import { OLD_LINK_TEXT } from "../token.ts";
 
@@ -34,7 +28,7 @@ const BUTTON = `rounded-[5px] border border-[#27272A] bg-[#18181B] px-3 py-1.5 t
 const MAIN_BUTTON = `rounded-[5px] bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#A78BFA] disabled:cursor-not-allowed disabled:opacity-50 ${RING}`;
 
 const switchHtml = (action, id, name, on, isLocked) =>
-  `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(name)}" data-action="${action}" data-id="${escapeHtml(id)}" data-on="${!on}" ${isLocked ? "disabled" : ""} class="w-11 shrink-0 rounded-[4px] border px-2 py-1 text-center text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${RING} ${on ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#C4B5FD]" : "border-[#27272A] bg-[#18181B] text-[#A1A1AA]"}">${on ? "On" : "Off"}</button>`;
+  `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(name)}" data-action="${action}" data-id="${escapeHtml(id)}" ${isLocked ? "disabled" : ""} class="w-11 shrink-0 rounded-[4px] border px-2 py-1 text-center text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${RING} ${on ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#C4B5FD]" : "border-[#27272A] bg-[#18181B] text-[#A1A1AA]"}">${on ? "On" : "Off"}</button>`;
 
 const alertHtml = (text) =>
   text
@@ -86,11 +80,8 @@ function questionHtml(tool, { picked, isSending }) {
   </div>`;
 }
 
-// `isShort`: for the window "Connect your AI", which only says what is going on and what to do next.
-function cardHtml(tool, state, isShort = false) {
+function cardHtml(tool, state) {
   const card = cardOf(tool, state.view);
-  const words = isShort && isNeeded(tool) ? startWords(tool, state.view) : null;
-  const text = words === null ? card.text : [words.text, words.workers.join(", ")].filter(Boolean).join(" ");
   const { asking, sending, problems } = state;
   const isAsking = asking?.id === tool.id;
   const isSending = sending.has(tool.id);
@@ -122,10 +113,10 @@ function cardHtml(tool, state, isShort = false) {
       </div>
       ${card.toolSwitch ? switchHtml("connector-tool", tool.id, tool.name, card.toolSwitch.on, card.toolSwitch.isLocked || isSending || isAsking) : ""}
     </div>
-    ${isShort ? "" : `<dl class="mt-2.5 grid grid-cols-3 gap-3">${facts}</dl>`}
-    <p class="mt-2.5 text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(text)}</p>
+    <dl class="mt-2.5 grid grid-cols-3 gap-3">${facts}</dl>
+    <p class="mt-2.5 text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(card.text)}</p>
     ${card.note ? `<p class="mt-1.5 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(card.note)}</p>` : ""}
-    ${agents && !isShort ? `<ul class="mt-2.5 divide-y divide-[#1F1F23] border-t border-[#1F1F23]">${agents}</ul>` : ""}
+    ${agents ? `<ul class="mt-2.5 divide-y divide-[#1F1F23] border-t border-[#1F1F23]">${agents}</ul>` : ""}
     ${model}
     ${isAsking ? questionHtml(tool, { ...asking, isSending }) : ""}
     ${alertHtml(problems.get(tool.id))}
@@ -150,6 +141,88 @@ export function connectorsHtml(state) {
     <p class="mt-3 text-[11px] leading-relaxed text-[#71717A]">${escapeHtml(SWITCHES_MEAN)}</p>`;
 }
 
+// A box with a tick. While its press is on the way it stays in place, so that the keyboard does too.
+const tickHtml = (isOn) =>
+  `<span aria-hidden="true" class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border ${isOn ? "border-[#8B5CF6] bg-[#8B5CF6] text-white" : "border-[#52525B] bg-[#111113]"}">${isOn ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5"><path d="M20 6 9 17l-5-5"/></svg>' : ""}</span>`;
+
+const checkboxHtml = ({ action, id, name, isOn, isLocked, isBusy, hint }, look, inside) =>
+  `<button type="button" role="checkbox" aria-checked="${isOn}" aria-label="${escapeHtml(name)}" aria-busy="${isBusy}" data-action="${action}" data-id="${escapeHtml(id)}" ${isLocked ? "disabled" : ""} ${hint ? `title="${escapeHtml(hint)}"` : ""} class="flex items-center text-left transition-colors disabled:cursor-not-allowed ${RING} ${look}">${tickHtml(isOn)}${inside}</button>`;
+
+function agentTicks(card, sending) {
+  const hint = card.agents.find((agent) => agent.hint)?.hint;
+  const ticks = card.agents.map((agent) => {
+    const tick = { ...agent, action: "connector-agent", isOn: agent.on, isBusy: sending.has(agent.id) };
+    const look = `gap-2 rounded-[5px] border px-2.5 py-2 ${agent.on ? "border-[#8B5CF6]/60 bg-[#8B5CF6]/10" : "border-[#27272A] hover:border-[#52525B]"}`;
+    return checkboxHtml(
+      tick,
+      look,
+      `<span class="min-w-0 text-xs break-words text-[#F4F4F5]">${escapeHtml(agent.name)}</span>`,
+    );
+  });
+  return `<div role="group" aria-label="Who may build" class="grid grid-cols-2 gap-2">${ticks.join("")}</div>
+    ${hint ? `<p class="mt-2 text-[11px] text-[#A1A1AA]">${escapeHtml(hint)}</p>` : ""}`;
+}
+
+// One AI of the window "Connect your AI": the whole head is the tick, and all else shows only when it matters.
+function choiceHtml(tool, state) {
+  const { asking, sending, problems, opened, view } = state;
+  const card = cardOf(tool, view);
+  const pick = pickOf(tool, view);
+  const isAsking = asking?.id === tool.id;
+  const isSending = sending.has(tool.id);
+  const isNeeded = pick.isOn === null;
+  const isUsable = tool.state === "ready" || tool.state === "off";
+  // Nothing works without this one, so its steps are not folded.
+  const isOpen = isNeeded || opened.has(tool.id);
+  const words = `<span class="min-w-0 flex-1"><span class="block text-sm font-medium text-[#F4F4F5]">${escapeHtml(tool.name)}${tool.maker === tool.name ? "" : ` <span class="text-[11px] font-normal text-[#A1A1AA]">${escapeHtml(tool.maker)}</span>`}</span>
+    <span class="mt-0.5 block text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(isSending && !isAsking ? "One moment..." : pick.text)}</span></span>`;
+  const canTick = !isNeeded && (pick.isOn || pick.setup === null);
+  const head = canTick
+    ? checkboxHtml(
+        {
+          ...{ action: "connector-tool", id: tool.id, name: tool.name, isOn: pick.isOn || isAsking },
+          ...{ isLocked: pick.isLocked && !isAsking, isBusy: isSending || pick.isBusy },
+        },
+        "min-w-0 flex-1 gap-3 rounded-[4px] p-3.5",
+        words,
+      )
+    : `<div class="flex min-w-0 flex-1 items-center gap-3 p-3.5">${words}</div>`;
+  const badge =
+    isNeeded && pick.setup === null ? (pick.isBusy ? card.badge : { text: "Always on", tone: "good" }) : null;
+  const side = pick.setup
+    ? isNeeded
+      ? `<span class="mr-3.5 shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[11px] ${TONES[card.badge.tone]}">${escapeHtml(card.badge.text)}</span>`
+      : `<button type="button" data-action="connector-guide" data-id="${escapeHtml(tool.id)}" aria-expanded="${isOpen}" aria-label="${escapeHtml(`${pick.setup}: ${tool.name}`)}" class="${BUTTON} mr-3.5 shrink-0">${isOpen ? "Hide steps" : pick.setup}</button>`
+    : badge
+      ? `<span class="mr-3.5 shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[11px] ${TONES[badge.tone]}">${escapeHtml(badge.text)}</span>`
+      : "";
+  const model =
+    card.model !== null && !isAsking
+      ? `<div class="flex items-center justify-between gap-3">
+          <p class="min-w-0 text-xs text-[#A1A1AA]">Model: <span class="font-mono break-all text-[#F4F4F5]">${escapeHtml(card.model)}</span></p>
+          <button type="button" data-action="connector-ask" data-id="${escapeHtml(tool.id)}" ${isSending || !card.canChangeModel ? "disabled" : ""} class="${BUTTON} shrink-0">Change</button></div>`
+      : "";
+  // Steps nobody has to take show where they can help: beside a tool in use, or while a model is chosen.
+  const wantsGuide = pick.setup ? isOpen : isNeeded || pick.isOn || isAsking;
+  const guide =
+    card.guide && wantsGuide ? guideHtml({ ...card.guide, isOptional: !pick.setup }, tool.id, state) : "";
+  const more = [
+    isNeeded && isUsable ? agentTicks(card, sending) : "",
+    model,
+    isAsking ? questionHtml(tool, { ...asking, isSending }) : "",
+    alertHtml(problems.get(tool.id)),
+    guide && card.note && pick.setup
+      ? `<p class="mt-2 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(card.note)}</p>`
+      : "",
+    guide,
+  ].join("");
+  const isLit = pick.isOn || isAsking;
+  return `<section aria-label="${escapeHtml(tool.name)}" class="rounded-[5px] border bg-[#0A0A0B] ${isLit ? "border-[#8B5CF6]/60" : "border-[#27272A]"}">
+    <div class="flex items-center">${head}${side}</div>
+    ${more ? `<div class="px-3.5 pb-3.5">${more}</div>` : ""}
+  </section>`;
+}
+
 // The window "Connect your AI": the tool nothing works without first, then the others.
 export function connectHtml(state) {
   const { view, loadProblem } = state;
@@ -159,11 +232,11 @@ export function connectHtml(state) {
     tools.length === 0
       ? ""
       : `<h3 class="mt-4 mb-2 text-xs font-medium text-[#F4F4F5]">${escapeHtml(title)}</h3>
-        <div class="space-y-3">${tools.map((tool) => cardHtml(tool, state, true)).join("")}</div>`;
-  return `<p class="text-xs leading-relaxed text-[#A1A1AA]">The app works with your own accounts. You sign in inside each company's own tool: never type a password or a key in here.</p>
+        <div class="space-y-2">${tools.map((tool) => choiceHtml(tool, state)).join("")}</div>`;
+  return `<p class="text-xs leading-relaxed text-[#A1A1AA]">Tick the AIs that may work for you. Changes are saved at once and count for new steps. You sign in inside each company's own tool: never type a password or a key in here.</p>
     ${alertHtml(loadProblem)}
-    ${needed ? part(`1. ${needed.name}: the app needs it`, [needed]) : ""}
-    ${part("2. More builders, if you like", extras)}`;
+    ${needed ? part("Needed", [needed]) : ""}
+    ${part("Extra builders, if you like", extras)}`;
 }
 
 export function connectFootHtml({ view, isLooking }) {
@@ -259,7 +332,10 @@ export function createConnectors({ api, redraw, onSwitched }) {
     state.asking = { id: tool.id, picked: offers.some(({ id }) => id === agreed) ? agreed : "" };
     state.problems.delete(tool.id);
     draw();
-    document.getElementById("connector-model")?.focus();
+    const list = document.getElementById("connector-model");
+    list?.focus();
+    // Its buttons may be below the edge of the window.
+    list?.closest('[role="group"]')?.scrollIntoView({ block: "nearest" });
   }
 
   async function copy(command) {
@@ -280,6 +356,9 @@ export function createConnectors({ api, redraw, onSwitched }) {
     }
   }
 
+  // Read from the state the control shows, so that it stays the same control for the keyboard after a press.
+  const turnsOn = (el) => el.getAttribute("aria-checked") !== "true";
+
   const actions = {
     "connectors-check": () => void check(),
     "connector-copy": (el) => void copy(el.dataset.command),
@@ -287,14 +366,18 @@ export function createConnectors({ api, redraw, onSwitched }) {
       if (!state.opened.delete(id)) state.opened.add(id);
       draw();
     },
-    "connector-agent": ({ dataset: { id, on } }) => {
+    "connector-agent": (el) => {
+      const { id } = el.dataset;
       const tool = state.view.tools.find(({ agents }) => agents.some((agent) => agent.id === id));
-      void send(tool.id, id, "agents", { on: on === "true" });
+      void send(tool.id, id, "agents", { on: turnsOn(el) });
     },
-    "connector-tool": ({ dataset: { id, on } }) => {
+    "connector-tool": (el) => {
+      const { id } = el.dataset;
       const tool = toolOf(id);
-      if (on === "true" && needsQuestion(tool)) return ask(tool);
-      void send(id, id, "tools", { on: on === "true" });
+      // In the window the tick shows while its question is open: taking it off again means "not now".
+      if (state.asking?.id === id && !tool.on) return actions["connector-cancel"]();
+      if (turnsOn(el) && needsQuestion(tool)) return ask(tool);
+      void send(id, id, "tools", { on: turnsOn(el) });
     },
     "connector-ask": (el) => ask(toolOf(el.dataset.id)),
     "connector-cancel": () => {
