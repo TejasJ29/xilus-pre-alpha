@@ -1,8 +1,16 @@
 // The start window: which AI tools are on this computer, and whether they can work for you. Everything else
 // about them is on the page "AI tools" of the settings.
-import { useRef } from "react";
-import { gate, startWords, sentence, type Connections, type Tool } from "../lib/connections.ts";
+import { useRef, useState } from "react";
+import {
+  gate,
+  offersConnect,
+  sentence,
+  startWords,
+  type Connections,
+  type Tool,
+} from "../lib/connections.ts";
 import { routeHash } from "../lib/route.ts";
+import { readSaved, writeSaved } from "../lib/saved.ts";
 import { spriteFor } from "../lib/sprites.ts";
 import { go, useStudio } from "../context.ts";
 import { Bar } from "../ui/Bar.tsx";
@@ -11,7 +19,10 @@ import { AssemblingFigure } from "../ui/Figure.tsx";
 import { Floor } from "../ui/Floor.tsx";
 import { Guide } from "../ui/Guide.tsx";
 import { useNarrow } from "../ui/useNarrow.ts";
+import { ConnectDialog } from "./ConnectDialog.tsx";
 import { LookAgain } from "./ToolsPart.tsx";
+
+const CONNECT_SEEN = "studio-connect-seen";
 
 // Shown while the first answer is on its way. The server decides which tools there really are.
 const EXPECTED: Connections = {
@@ -87,6 +98,15 @@ function Lineup() {
 export function Start() {
   const { state } = useStudio();
   const { open, isYours, text } = gate(state.connections);
+  // Null: nobody has opened or closed it yet. Once open it stays, also while the app looks again.
+  const [isConnecting, setIsConnecting] = useState<boolean | null>(null);
+  if (isConnecting === null && offersConnect(state.connections, readSaved(CONNECT_SEEN) !== null)) {
+    setIsConnecting(true);
+  }
+  function closeConnect() {
+    writeSaved(CONNECT_SEEN, "yes");
+    setIsConnecting(false);
+  }
   return (
     <div className="page start">
       <Bar />
@@ -108,6 +128,9 @@ export function Start() {
           <Button look="main" off={!open} aria-describedby="gate" onClick={() => go({ screen: "home" })}>
             Choose what to build
           </Button>
+          <Button off={state.connections === null} onClick={() => setIsConnecting(true)}>
+            Connect your AI
+          </Button>
           <p id="gate" className={isYours ? "gate gate-yours" : "gate"} role="status">
             {text}
           </p>
@@ -116,6 +139,9 @@ export function Start() {
           </div>
         </footer>
       </main>
+      {isConnecting && state.connections ? (
+        <ConnectDialog view={state.connections} onClose={closeConnect} />
+      ) : null}
     </div>
   );
 }

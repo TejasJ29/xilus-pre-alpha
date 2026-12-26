@@ -45,7 +45,8 @@ export function Dialog({ title, figure, children, foot, isWide, onClose }: Dialo
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
-        closeRef.current();
+        // React also tells a window about the one that lies over it. Escape closes only the upper one.
+        if (event.target === ref.current) closeRef.current();
       }}
       onMouseDown={(event) => {
         // Outside the window. Not the second press of the double click that opened it.

@@ -128,7 +128,8 @@ function ModelQuestion({ tool, onClose }: { tool: Tool; onClose: () => void }) {
   );
 }
 
-function ToolSwitch({ tool, card }: { tool: Tool; card: Card }) {
+// Also in the window "Connect your AI".
+export function ToolSwitch({ tool, card }: { tool: Tool; card: Card }) {
   const { studio } = useStudio();
   const [isAsking, setIsAsking] = useState(false);
   const { run, problem, isBusy } = useAct(`tool:${tool.id}`);

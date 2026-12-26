@@ -111,6 +111,17 @@ export const isMoving = ({ isChecking, tools }: Connections) =>
 // The Lead, the chat and the reviewer work with this one, so nothing goes without it. It has a switch for each
 // of its agents and none for the whole.
 export const isNeeded = ({ isSupported, on }: Tool) => isSupported && on === null;
+// For the window "Connect your AI": the tool nothing works without, and the others this app can give work to.
+export function connectList({ tools }: Pick<Connections, "tools">): { needed: Tool | null; extras: Tool[] } {
+  const supported = tools.filter(({ isSupported }) => isSupported);
+  const needed = supported.find(isNeeded) ?? null;
+  // Codex first: more people have an account that includes it.
+  const extras = supported.filter((tool) => tool !== needed);
+  return { needed, extras: extras.toSorted((a, b) => Number(b.id === "codex") - Number(a.id === "codex")) };
+}
+// Whether that window opens by itself: once for everybody, and later only when the user has to do something.
+export const offersConnect = (view: Connections | null, hasSeen: boolean): boolean =>
+  view !== null && !isMoving(view) && (!hasSeen || gate(view).isYours);
 export const readyAgents = ({ tools }: Connections) =>
   tools.flatMap(({ agents }) => agents.filter(({ on, available }) => on && available));
 

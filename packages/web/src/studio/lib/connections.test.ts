@@ -1,12 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
   chatWords,
+  connectList,
   gate,
   readConnections,
   readyAgents,
   safeLink,
   sentence,
   isMoving,
+  offersConnect,
   startWords,
   toolLook,
   type Tool,
@@ -209,4 +211,27 @@ test("a card in the chat names the buttons of this page", () => {
   );
   expect(chatWords("the Lead did not finish cleanly")).toBe("The Lead did not finish cleanly.");
   expect(chatWords("Waits. Press Try again")).toBe("Waits. Press Try again.");
+});
+
+describe("the window to connect an AI", () => {
+  const usableCodex = openCode({ id: "codex", name: "Codex" });
+  test("puts the needed tool apart, Codex before the others, and leaves out what gets no work", () => {
+    const later = tool({ id: "gemini", isSupported: false, on: null });
+    const { needed, extras } = connectList(all(later, openCode(), usableCodex, tool()));
+    expect(needed?.id).toBe("claude");
+    expect(extras.map(({ id }) => id)).toEqual(["codex", "opencode"]);
+  });
+  test("opens once for everybody", () => {
+    expect(offersConnect(all(tool()), false)).toBe(true);
+    expect(offersConnect(all(tool()), true)).toBe(false);
+  });
+  test("opens again when the needed tool is missing or signed out, not for another one", () => {
+    expect(offersConnect(all(tool({ state: "not_found" })), true)).toBe(true);
+    expect(offersConnect(all(tool({ state: "needs_sign_in" })), true)).toBe(true);
+    expect(offersConnect(all(tool(), openCode({ state: "not_found" })), true)).toBe(false);
+  });
+  test("waits until the app has looked", () => {
+    expect(offersConnect(null, false)).toBe(false);
+    expect(offersConnect({ ...all(tool({ state: "not_found" })), isChecking: true }, false)).toBe(false);
+  });
 });

@@ -175,6 +175,43 @@
   }
 }
 
+/* The window "Connect your AI". */
+.connect,
+.connect section,
+.connect ul {
+  display: grid;
+  gap: 16px;
+}
+.connect section {
+  margin-top: 16px;
+}
+.connect h3,
+.connect h4 {
+  margin: 0;
+  font-weight: 600;
+}
+.connect .tool-status {
+  margin: 0;
+}
+.connect-tool {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px 16px;
+  align-items: center;
+}
+.connect-words {
+  display: grid;
+  gap: 8px;
+  grid-column: 2;
+}
+.connect-gate {
+  flex: 1 1 200px;
+}
+/* The buttons need the room. */
+.connect-gate ~ .note {
+  display: none;
+}
+
 /* What gets the focus by keyboard is never under the bar. */
 html:has(.start) {
   scroll-padding-bottom: 120px;

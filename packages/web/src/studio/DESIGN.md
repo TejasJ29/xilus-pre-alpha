@@ -80,6 +80,10 @@ Work                                                              Review
 Settings are six pages in one row (AI tools, Agents at work, Approvals, Allowance, History, This page), with the
 same row of tiles under the chosen one as the templates on Home.
 
+The window "Connect your AI" lies over the start window. It opens by itself the first time, and later only when
+the tool nothing works without is not ready; a button opens it again. It has two parts in the order one does them:
+that tool with its steps open, then the others with their steps folded.
+
 The start window only says who can work, and gives the steps for the one tool nothing works without. Switches,
 models and how to add a tool are in one place, the page "AI tools": each tool on its own piece of floor, what the
 app knows about it, its switches at the right. A tool that cannot be used yet comes after them, small. A lamp is
