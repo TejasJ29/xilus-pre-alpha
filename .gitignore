@@ -1,0 +1,10 @@
+sandbox/
+node_modules/
+.npm-cache/
+.tmp/
+tools/
+coverage/
+*.tsbuildinfo
+data/
+packages/web/dist/
+.release/

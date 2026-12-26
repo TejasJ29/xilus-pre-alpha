@@ -1,0 +1,82 @@
+# Xilus
+
+A control room for AI coding agents, on your own computer. You say what you want, a lead agent splits it into
+steps, agents build them, and nothing goes into your project without your yes.
+
+This is an early test version. Try it on small things first.
+
+## What you need
+
+1. **[Node](https://nodejs.org) 22.18 or newer.** It brings npm with it.
+2. **[Git](https://git-scm.com).**
+3. **[Claude Code](https://code.claude.com/docs), signed in with your own account.** Run `claude` once in a terminal
+   and sign in. Claude makes the plans, checks the work and talks with you, so the app needs it.
+4. If you like, **Codex** as an extra builder with your own ChatGPT account: see [CODEX.md](CODEX.md).
+
+## Start it
+
+Get the code, in a terminal:
+
+```
+git clone https://github.com/TejasJ29/xilus-app.git
+cd xilus-app
+npm start
+```
+
+The first start takes a minute or two, because it installs the packages. Then the app opens in your browser. On
+Windows you can also double-click `start.cmd`.
+
+Keep the terminal open while you use the app. **Ctrl+C** stops it.
+
+## Your first app
+
+1. In the start window, choose a template.
+2. Say what you want, for example: _"A small notes app. Plain HTML, CSS and JavaScript, no libraries."_
+3. Read the plan the Lead makes, and start it.
+4. The agents build, and their work is checked and reviewed. If a step gets stuck, the app says why.
+5. When all steps are done, look at the result with **Try it out** (Studio) or **Open preview** in the window "The
+   whole plan" (Tessera).
+6. Happy with it? Bring it into `main`. The files are then in `sandbox/hello-repo`; for a simple web page, open its
+   `index.html`.
+
+## Two pages, the same work
+
+`npm start` opens **Studio**, with every step as a row. `npm start -- tessera` opens **Tessera**, with the agents as
+cards on a canvas. You can switch between them at the top right.
+
+## Use it on your own project
+
+The app works on a small test project in `sandbox/hello-repo`. To give it another one, set `ACR_PROJECT_DIR` to the
+full path of its folder before you start:
+
+```
+# Windows (PowerShell)
+$env:ACR_PROJECT_DIR = "C:\code\my-project"; npm start
+
+# Mac or Linux
+ACR_PROJECT_DIR=~/code/my-project npm start
+```
+
+The project must be a Git repository with at least one commit, and its `package.json` must have a `check` script that
+is committed on `main`. Without that script every step is blocked, because the app cannot check the work.
+`starter-project/` has a small example.
+
+## Good to know
+
+- **It uses your own Claude plan.** Every plan, step and review counts against your limits.
+- **The checks run code that the agents wrote**, on your computer and with your rights. Only use it for projects and
+  goals you trust.
+- **The links in the terminal hold a key to the app.** Do not share them. Every start makes new ones.
+- **Never share the `data` folder.** It has your chats, and your Codex sign-in if you use Codex.
+- The app only listens on your own computer. Nothing is pushed to GitHub.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| "Port 4317 is already in use" | The app may already be running in another terminal. Or set `ACR_PORT` to another number, such as 4318. |
+| Claude cannot be used | Run `claude` in a terminal, sign in, and restart the app. Update it with `claude update`. |
+| "the project has no "check" script" | See "Use it on your own project" above. |
+| The preview speaks of a "server program" | Your app has a file called `app.js`, `main.js` or `server.js`. For a simple web page you can ignore this. |
+
+For anything else, copy what the terminal says, **without the links**, and send it to the person who gave you this.

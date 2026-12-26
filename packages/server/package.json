@@ -1,0 +1,11 @@
+{
+  "name": "@acr/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local server (127.0.0.1 only): API and live updates for the dashboard.",
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7"
+  }
+}

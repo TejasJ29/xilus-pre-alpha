@@ -1,0 +1,17 @@
+# Keep Unix line endings (LF) in the repo AND in every checkout, on every OS.
+# Prettier and the merge gate expect LF; without this, Git on Windows writes
+# CRLF into working copies and `npm run check` fails on a fresh checkout.
+* text=auto eol=lf
+
+# Windows-only scripts need CRLF to run correctly.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files: never touch line endings.
+*.exe binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.db binary
+*.sqlite binary

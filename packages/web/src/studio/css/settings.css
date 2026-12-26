@@ -1,0 +1,328 @@
+.settings main {
+  flex: 1;
+  padding: 0 var(--edge) 56px;
+}
+.settings .templates {
+  margin-top: 8px;
+}
+.settings a.template {
+  text-decoration: none;
+}
+.settings-title {
+  margin: 40px 0 8px -4px;
+  font-size: 32px;
+  line-height: 40px;
+  letter-spacing: -0.04em;
+}
+.settings-intro {
+  max-width: 68ch;
+  color: var(--chalk-low);
+}
+.look-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 20px;
+}
+/* A tool on its own piece of floor, what the app knows about it, and its switches. */
+.tool-rows {
+  display: grid;
+  gap: 48px;
+  max-width: 1120px;
+  margin: 40px 0 32px;
+}
+.tool-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 280px;
+  gap: 8px clamp(24px, 4vw, 56px);
+}
+.tool-post {
+  height: fit-content;
+  border-bottom: 7px solid var(--seam);
+}
+.tool-lit .tool-post {
+  border-bottom-color: var(--tile);
+}
+.tool-about {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  max-width: 68ch;
+}
+.tool-name .note {
+  font-weight: 400;
+}
+.tool-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+}
+.tool-facts dt {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--chalk-low);
+}
+.tool-facts dd {
+  overflow-wrap: anywhere;
+}
+.tool-switches {
+  align-self: start;
+}
+.tool-switches > .note {
+  margin-bottom: 4px;
+}
+.tool-model {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-top: 12px;
+}
+.tool-model .button {
+  margin-top: 6px;
+}
+.model-name {
+  font: 400 13px/20px var(--code);
+  overflow-wrap: anywhere;
+}
+.model-question {
+  display: grid;
+  gap: 8px;
+}
+.model-question label,
+.model-question h3 {
+  font-weight: 500;
+}
+.model-question h3 {
+  margin-top: 12px;
+}
+.tools-later {
+  margin-top: 56px;
+}
+.tools-later .settings-intro {
+  margin-top: 8px;
+}
+.tools-later .tool-rows {
+  gap: 28px;
+  margin-top: 24px;
+}
+.tools-later .tool-post {
+  justify-self: end;
+  border-bottom-width: 4px;
+}
+.places {
+  display: flex;
+  gap: 8px;
+  max-width: 560px;
+  margin-top: 32px;
+}
+.place {
+  display: flex;
+  flex: 0 1 56px;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  height: 60px;
+  border-bottom: 8px solid var(--seam);
+}
+.place.is-open {
+  border-bottom-color: var(--tile);
+}
+.places-text {
+  margin-top: 12px;
+}
+.at-once {
+  display: grid;
+  gap: 8px;
+  max-width: 68ch;
+  margin-top: 40px;
+}
+.at-once-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+/* Single digits are small to press. */
+.at-once-choices .template {
+  min-width: 40px;
+  padding: 8px 12px;
+  text-align: center;
+}
+.at-once-choices .template:first-child {
+  margin-left: -12px;
+}
+.at-once-choices .template[aria-pressed="true"]::after {
+  inset-inline: 12px;
+}
+.at-once-choices .template[aria-disabled="true"] {
+  cursor: progress;
+}
+.limits {
+  display: grid;
+  gap: 40px;
+  max-width: 880px;
+  margin-top: 32px;
+}
+.limit {
+  display: grid;
+  gap: 10px;
+}
+.limit-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+.big-meter {
+  position: relative;
+  height: 24px;
+  margin: 2px 0;
+  background: var(--seam);
+}
+/* The seams between the tiles, over the full and the empty ones. */
+.big-meter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(2% - 1px), var(--night) calc(2% - 1px) 2%);
+}
+.big-meter-full {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--tile);
+}
+.big-meter-limit {
+  position: absolute;
+  z-index: 1;
+  top: -6px;
+  bottom: -6px;
+  width: 4px;
+  margin-left: -3px;
+  background: var(--chalk);
+}
+.limit-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 32px;
+  min-height: 46px;
+}
+.limit-number {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.limit-number .field {
+  width: 64px;
+  text-align: right;
+}
+.usage {
+  display: grid;
+  gap: 16px;
+  max-width: 880px;
+  margin-top: 56px;
+}
+.usage > .button {
+  justify-self: start;
+}
+.usage-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+.usage-scroll {
+  overflow-x: auto;
+}
+.usage table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.usage th,
+.usage td {
+  padding: 10px 0 10px 24px;
+  text-align: right;
+  font-weight: 400;
+  white-space: nowrap;
+  border-top: 1px solid var(--seam);
+}
+.usage thead th {
+  color: var(--chalk-low);
+  border: 0;
+}
+.usage th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+.usage .usage-total th,
+.usage .usage-total td {
+  font-weight: 600;
+}
+.usage .note {
+  max-width: 68ch;
+}
+.history {
+  max-width: 720px;
+  margin-top: 16px;
+}
+.history-search {
+  display: grid;
+  gap: 6px;
+  max-width: 400px;
+  margin-bottom: 12px;
+  color: var(--chalk-low);
+}
+.history-search .field {
+  color: var(--chalk);
+}
+.history-list {
+  margin-top: 12px;
+}
+.page-part {
+  display: grid;
+  gap: 32px;
+  justify-items: start;
+  margin-top: 16px;
+}
+.page-part h2 {
+  font-weight: 600;
+}
+.page-part .buttons,
+.page-part .link {
+  margin-top: 8px;
+}
+
+@media (max-width: 899px) {
+  .tool-row {
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 16px 20px;
+  }
+  .tool-switches {
+    grid-column: 2;
+  }
+  .places {
+    gap: 4px;
+  }
+  .place {
+    height: 47px;
+  }
+  .at-once-choices {
+    gap: 0;
+  }
+  .at-once-choices .template {
+    min-width: 32px;
+    padding-inline: 10px;
+  }
+  .at-once-choices .template:first-child {
+    margin-left: -10px;
+  }
+  .usage table {
+    font-size: 13px;
+    line-height: 19px;
+  }
+  .usage th,
+  .usage td {
+    padding-left: 10px;
+    white-space: normal;
+  }
+}

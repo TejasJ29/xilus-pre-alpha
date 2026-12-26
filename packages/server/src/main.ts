@@ -1,0 +1,264 @@
+// Starts the local server: node packages/server/src/main.ts
+import { randomBytes } from "node:crypto";
+import { mkdirSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import type { AgentAdapter } from "../../core/src/agents/adapter.ts";
+import { claudeAdapter } from "../../core/src/agents/claude-adapter.ts";
+import { createCodexAdapter } from "../../core/src/agents/codex-adapter.ts";
+import { createConnections } from "../../core/src/agents/connections.ts";
+import { createOpencodeAdapter } from "../../core/src/agents/opencode-adapter.ts";
+import { createAgentRegistry, type AgentRegistry } from "../../core/src/agents/registry.ts";
+import { createChatRunner } from "../../core/src/chat/chat-runner.ts";
+import { createLeadChatRunner } from "../../core/src/chat/lead-chat.ts";
+import { PLAN_MODELS, type PlanModel } from "../../core/src/plan/run-planning.ts";
+import { createPreviews } from "../../core/src/preview/previews.ts";
+import { removeOldFolders } from "../../core/src/run/clean-up.ts";
+import { blockTasksFromLastRun, createTaskRunner } from "../../core/src/run/task-runner.ts";
+import { lockDataDir, NewerDatabaseError, openDatabase, type Database } from "../../core/src/storage/db.ts";
+import { listPausedTasks } from "../../core/src/storage/pauses.ts";
+import { isUncPath } from "../../core/src/worktree.ts";
+import {
+  createLeadRunner,
+  createPlanStarter,
+  describePlan,
+  failPlansLeftRunning,
+  type PlanningConfig,
+} from "./plan-routes.ts";
+import { buildServer } from "./server.ts";
+import { answerStarter, settingsExitCode } from "./starter-channel.ts";
+
+const HOST = "127.0.0.1"; // never anything else: the app is for this machine only
+const CLEAN_UP_AFTER_MS = 10_000;
+
+function readPort(): number {
+  const raw = process.env.ACR_PORT;
+  if (raw === undefined) return 4317;
+  const port = Number(raw);
+  if (!/^\d+$/.test(raw) || port < 1024 || port > 65535) {
+    console.error("ACR_PORT must be a whole number from 1024 to 65535.");
+    process.exit(settingsExitCode());
+  }
+  return port;
+}
+
+// The folder the lead agent studies. Defaults to the test project, so the app never plans for itself.
+function readProjectDir(root: string): string {
+  const dir = process.env.ACR_PROJECT_DIR ?? join(root, "sandbox", "hello-repo");
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- our own setting, only checked and used as a working folder
+  if (!isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error("ACR_PROJECT_DIR must be an absolute path to an existing folder.");
+    process.exit(settingsExitCode());
+  }
+  // One spelling per folder (case, trailing slash, links): file locks compare project folders.
+  const real = realpathSync.native(dir);
+  // A mapped network drive (Z:) turns into its network path here.
+  if (isUncPath(real)) {
+    console.error("ACR_PROJECT_DIR must be on a local drive, not a network folder.");
+    process.exit(settingsExitCode());
+  }
+  return real;
+}
+
+// Where the database lives. The smoke test uses a throwaway folder: starting on the real database
+// would mark a plan that another running copy of the app is making as failed.
+function readDataDir(root: string): string {
+  const dir = process.env.ACR_DATA_DIR ?? join(root, "data");
+  if (!isAbsolute(dir)) {
+    console.error("ACR_DATA_DIR must be an absolute path.");
+    process.exit(settingsExitCode());
+  }
+  return dir;
+}
+
+function takeDataLock(dataDir: string) {
+  const lock = lockDataDir(dataDir);
+  if (lock === null) {
+    console.error("Another copy of the app is already using this data folder. Close it first.");
+    process.exit(settingsExitCode());
+  }
+  return lock;
+}
+
+function readModel(): PlanModel {
+  const model = process.env.ACR_PLAN_MODEL ?? "opus";
+  if (!(PLAN_MODELS as readonly string[]).includes(model)) {
+    console.error(`ACR_PLAN_MODEL must be one of: ${PLAN_MODELS.join(", ")}.`);
+    process.exit(settingsExitCode());
+  }
+  return model as PlanModel;
+}
+
+// Every connected agent. ACR_AGENTS_OFF switches some off: ids with commas between them, such as
+// "claude-opus" for one agent or "claude" for the whole tool.
+function readAgents(adapters: AgentAdapter[]): AgentRegistry {
+  const off = (process.env.ACR_AGENTS_OFF ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id !== "");
+  try {
+    return createAgentRegistry(adapters, { off });
+  } catch (err) {
+    console.error(`ACR_AGENTS_OFF is wrong: ${err instanceof Error ? err.message : String(err)}.`);
+    process.exit(settingsExitCode());
+  }
+}
+
+function openAppDatabase(file: string): Database {
+  try {
+    return openDatabase(file);
+  } catch (err) {
+    if (!(err instanceof NewerDatabaseError)) throw err;
+    console.error(err.message);
+    process.exit(1);
+  }
+}
+
+const port = readPort();
+const root = join(import.meta.dirname, "..", "..", "..");
+const projectDir = readProjectDir(root);
+const model = readModel();
+const dataDir = readDataDir(root);
+// Codex keeps the user's sign-in for this app in here. The app makes the folder and never looks into it.
+const codexHome = join(dataDir, "codex-home");
+// OpenCode and Codex stay off until the user switches them on in Settings.
+const adapters = [claudeAdapter, createOpencodeAdapter(), createCodexAdapter({ home: codexHome })];
+const agents = readAgents(adapters);
+// eslint-disable-next-line security/detect-non-literal-fs-filename -- our own setting, checked to be absolute
+mkdirSync(dataDir, { recursive: true });
+const dataLock = takeDataLock(dataDir);
+// eslint-disable-next-line security/detect-non-literal-fs-filename -- in our own data folder
+mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+const db = openAppDatabase(join(dataDir, "app.db"));
+const token = randomBytes(32).toString("base64url");
+// Also puts the on/off choices the user saved into effect.
+const connections = createConnections(db, agents, adapters);
+
+const scratchDir = join(dataDir, "scratch");
+const worktreesRoot = join(dataDir, "worktrees");
+const lead = createLeadRunner(db, { projectDir, model, agents }, undefined, { scratchDir });
+const runner = createTaskRunner(db, {
+  worktreesRoot,
+  agents,
+  checks: { scratchDir, lead: {} }, // the Lead accepts finished tasks in place of the user
+});
+const chat = createChatRunner(db, { chatsDir: join(dataDir, "chat") });
+const planning: PlanningConfig = {
+  projectDir,
+  model,
+  agents,
+  start: lead.start,
+  finalView: runner.final.view,
+  pausedView: runner.pausedView,
+  difference: runner.difference,
+  isRetryWaiting: runner.isRetryWaiting,
+};
+// The prompt window and the project chat share it, so only one plan is made at a time.
+const startPlan = createPlanStarter(db, planning);
+const leadChat = createLeadChatRunner(db, {
+  projectDir,
+  scratchDir,
+  startPlan,
+  describePlan: (planId) => describePlan(db, planning, runner.reviewState, planId),
+});
+const previews = createPreviews({ appOrigins: [`http://${HOST}:${port}`, `http://localhost:${port}`] });
+const app = buildServer({
+  db,
+  token,
+  port,
+  webDir: join(root, "packages", "web", "dist"),
+  planning: { ...planning, startPlan },
+  runner,
+  chat,
+  leadChat,
+  previews,
+  connections,
+});
+try {
+  await app.listen({ host: HOST, port });
+} catch (err) {
+  if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") {
+    console.error(`Port ${port} is already in use. Close the program that uses it or set ACR_PORT.`);
+    process.exit(settingsExitCode());
+  }
+  throw err;
+}
+// Clean up after the last run. Only now that we hold the data folder and the port: a second copy
+// started by mistake stops above, and must not touch what the first copy is still running. Nobody has the token yet,
+// so no request can come before this.
+const stale = failPlansLeftRunning(db);
+if (stale.length > 0)
+  console.log(`Marked ${stale.length} unfinished plan(s) as failed (the server restarted).`);
+const cutOff = blockTasksFromLastRun(db, worktreesRoot);
+if (cutOff.length > 0) console.log(`Blocked ${cutOff.length} unfinished task(s) (the server restarted).`);
+const paused = listPausedTasks(db).length;
+if (paused > 0) console.log(`${paused} paused task(s) wait for Continue.`);
+const collected = runner.finishCollecting();
+if (collected.length > 0) {
+  console.log(`Recorded ${collected.length} approved task(s) that were collected just before the last stop.`);
+}
+const inMain = runner.final.recover();
+if (inMain.length > 0) {
+  console.log(`Recorded ${inMain.length} plan(s) that went into the main branch just before the last stop.`);
+}
+
+// Stop every agent and check first (the plan is marked failed, tasks being built are blocked, chat
+// answers are saved as failed), then close the server.
+let shuttingDown = false;
+async function shutDown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  // When the window is closed, writing to it fails. That must not end the app before its agents.
+  for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
+  const retries = runner.waitingRetries();
+  if (retries > 0) {
+    console.log(`${retries} task(s) still waited for a new try. Press Try again on them after the restart.`);
+  }
+  try {
+    await Promise.all([
+      lead.stopRunning(),
+      runner.stopRunning(),
+      chat.stopRunning(),
+      leadChat.stopRunning(),
+      previews.stopAll(),
+      connections.stopRunning(),
+    ]);
+    await app.close();
+    dataLock.release();
+    process.exit(0);
+  } catch (err) {
+    console.error(`Shutdown failed: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+process.on("SIGINT", () => void shutDown());
+process.on("SIGTERM", () => void shutDown());
+process.on("SIGHUP", () => void shutDown()); // the window was closed
+if (process.platform === "win32") process.on("SIGBREAK", () => void shutDown());
+
+// Before anybody has the token. The user can have it looked at again from the page.
+await connections.check();
+if (shuttingDown) await new Promise(() => {}); // closed meanwhile: shutDown ends the app
+for (const { id, reason } of agents.list()) {
+  // What the user switched off, or never switched on, is no news.
+  if (reason !== null && agents.switchOf(id)?.chosenOn) console.log(`Agent ${id} cannot be used: ${reason}.`);
+}
+
+console.log(`Planning project: ${projectDir} (model: ${model})`);
+// Two pages for the same work; the user takes the one they like. The token is in the #fragment, which
+// browsers never send to servers.
+console.log("Open the app with one of these links. Both show the same project and the same work:");
+console.log(`  Tessera  http://${HOST}:${port}/#token=${token}`);
+console.log(`  Studio   http://${HOST}:${port}/studio.html#token=${token}`);
+
+// Only when the starter of the stable version runs this app (npm run stable).
+const running = () => [...lead.running(), ...runner.running(), ...chat.running(), ...leadChat.running()];
+answerStarter({ running, shutDown: () => void shutDown() }, port);
+
+// Only now, and a little later: it holds up the app, and the starter takes a version that does not answer in
+// time for a broken one. Not while anything runs, because its time limits would be held up too: what is
+// left waits for the next start.
+await wait(CLEAN_UP_AFTER_MS, undefined, { ref: false });
+const isStopped = () => shuttingDown || running().length > 0;
+const cleaned = await removeOldFolders(db, { scratchDir, worktreesRoot }, { isStopped });
+if (cleaned > 0) console.log(`Removed ${cleaned} old folder(s) of checks and finished tasks.`);

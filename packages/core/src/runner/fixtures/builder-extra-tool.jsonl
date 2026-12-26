@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","tools":["Read","Edit","Write","Grep","Glob","Bash"],"mcp_servers":[],"session_id":"44444444-4444-4444-8444-444444444444"}
+{"type":"result","subtype":"success","is_error":false,"result":"changed the file","session_id":"44444444-4444-4444-8444-444444444444"}

@@ -1,0 +1,426 @@
+.work {
+  padding: 8px var(--edge) 48px 24px;
+}
+.has-preview .work {
+  padding-right: 24px;
+}
+.work-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 32px;
+  padding-top: 4px;
+}
+.work-head .headline {
+  font-size: 32px;
+  line-height: 40px;
+  letter-spacing: -0.04em;
+  margin-left: -4px;
+}
+.work-words p {
+  max-width: 60ch;
+  color: var(--chalk-low);
+}
+.work-head ~ .problem {
+  margin-top: 12px;
+}
+.work-head .button-main {
+  min-width: 104px;
+}
+
+/* Where a step is. The names of the places stand once, above all the tracks. */
+.stations {
+  display: none;
+}
+.track-inner {
+  position: relative;
+  margin: 0 28px;
+}
+.track {
+  --full: var(--tile);
+  --here: var(--tile);
+  padding-top: 41px;
+}
+.track-line {
+  position: relative;
+  height: 8px;
+  background: repeating-linear-gradient(90deg, var(--seam) 0 7px, transparent 7px 8px);
+}
+.track-full {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: repeating-linear-gradient(90deg, var(--full) 0 7px, var(--night) 7px 8px);
+  transition: width 700ms steps(14);
+}
+.station {
+  position: absolute;
+  top: 0;
+  width: 16px;
+  height: 8px;
+  margin-left: -8px;
+  background: #4b3f63;
+}
+.station.is-behind {
+  background: var(--tile-word);
+}
+.station.is-here {
+  width: 40px;
+  margin-left: -20px;
+  background: var(--here);
+}
+.track.mood-quiet {
+  --here: #6b5d8a;
+}
+.track.mood-you {
+  --here: var(--lamp);
+}
+.track.mood-problem {
+  --here: var(--coral);
+}
+.track.is-ended .station.is-behind {
+  background: #6b5d8a;
+}
+.track.is-ended .track-full {
+  --full: #4b3f63;
+}
+.track-figure {
+  position: absolute;
+  bottom: 8px;
+  margin-left: -18px;
+  transition: left 700ms steps(14);
+}
+
+/* A step at work moves from one foot to the other. */
+.figure.is-working {
+  animation: step 900ms steps(1) infinite;
+}
+@keyframes step {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+.calm .track-full,
+.calm .track-figure {
+  transition: none;
+}
+
+.steps {
+  margin-top: 24px;
+}
+.step {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "wires words" "wires track" "wires who" "wires more";
+  gap: 0 4px;
+}
+.step > .step-words {
+  grid-area: words;
+  padding-top: 20px;
+}
+.step > .track {
+  grid-area: track;
+}
+.step > .step-who {
+  grid-area: who;
+  padding-bottom: 20px;
+}
+.step > .step-extra {
+  grid-area: more;
+  padding-bottom: 24px;
+}
+.step-extra h4 {
+  margin: 20px 0 8px;
+  font: inherit;
+  font-weight: 600;
+}
+.step-words,
+.step-who,
+.step-extra {
+  margin-left: 24px;
+}
+.step-title {
+  position: relative;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.step-number {
+  position: absolute;
+  right: 100%;
+  width: 24px;
+  color: var(--chalk-low);
+}
+.step.is-ended .step-title {
+  color: var(--chalk-low);
+}
+.step-status {
+  margin-top: 2px;
+  color: var(--chalk-low);
+}
+.step.mood-you .step-status {
+  color: var(--lamp);
+}
+.step.mood-problem .step-status {
+  color: var(--coral);
+}
+.step.mood-busy .step-status,
+.step.mood-done .step-status {
+  color: var(--tile-word);
+}
+.step.is-ended .step-status {
+  color: var(--chalk-low);
+}
+.step-found {
+  margin-top: 6px;
+}
+.step-found .found-text {
+  margin-top: 8px;
+  background: var(--ink);
+}
+.step-detail {
+  max-width: 60ch;
+  color: var(--chalk-low);
+  overflow-wrap: anywhere;
+}
+.step.mood-problem .step-detail {
+  color: var(--chalk);
+}
+.step-ask {
+  margin-top: 8px;
+  padding-left: 12px;
+  border-left: 4px solid var(--lamp);
+  overflow-wrap: anywhere;
+}
+.step-ask p + p {
+  margin-top: 8px;
+}
+.step-ask h4 {
+  margin: 0;
+  font: inherit;
+  color: var(--lamp);
+}
+.step-warning {
+  max-width: 60ch;
+  margin-top: 8px;
+  color: var(--lamp);
+}
+.step-buttons {
+  margin-top: 12px;
+}
+.step-words .problem {
+  margin-top: 8px;
+}
+.step-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px; /* room for the ring around a link that has the keyboard */
+  padding-top: 6px;
+}
+.step-who p {
+  text-wrap: pretty;
+}
+.step-more {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px 16px;
+}
+.fact {
+  display: contents;
+}
+.step-more dt {
+  color: var(--chalk-low);
+}
+.step-more dd {
+  overflow-wrap: anywhere;
+}
+.step-goal {
+  white-space: pre-wrap;
+}
+.files {
+  font: 400 13px/21px var(--code);
+  overflow-wrap: anywhere;
+}
+
+/* Lines to the steps that are waited for */
+.wires {
+  grid-area: wires;
+  display: flex;
+  margin-right: 12px;
+}
+.lane {
+  position: relative;
+  width: 16px;
+}
+.lane i {
+  position: absolute;
+  left: 7px;
+  background: #6b5d8a;
+}
+.wire-up {
+  top: 0;
+  height: 32px;
+  width: 2px;
+}
+.wire-down {
+  top: 32px;
+  bottom: 0;
+  width: 2px;
+}
+.lane .wire-dot {
+  top: 28px;
+  left: 4px;
+  width: 8px;
+  height: 8px;
+}
+.lane .wire-end {
+  top: 26px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: var(--night);
+  border: 2px solid var(--tile-word);
+}
+
+.planning {
+  margin: 48px 0;
+}
+.approval {
+  margin-top: 20px;
+}
+.approval-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 24px;
+}
+.approval-title {
+  font-weight: 600;
+}
+.approval .note {
+  max-width: 68ch;
+  margin-top: 6px;
+  text-wrap: pretty;
+}
+.approval .template[aria-disabled="true"] {
+  cursor: progress;
+}
+
+/* Only the beginning. The window that opens from it has all of it. */
+.is-short {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.step-skills {
+  width: 100%;
+}
+.between {
+  margin-top: 32px;
+}
+.between .link {
+  margin-top: 14px;
+}
+.between-list {
+  display: grid;
+  gap: 18px;
+  margin-top: 14px;
+}
+.between-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.between-list .figure {
+  margin-top: 2px;
+}
+.between-words {
+  min-width: 0;
+  max-width: 68ch;
+}
+.between-words b {
+  margin-right: 6px;
+  font-weight: 500;
+  color: var(--tile-word);
+}
+.work-foot {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+.work-foot summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.work-foot .said {
+  max-width: 68ch;
+  margin-top: 8px;
+  color: var(--chalk-low);
+}
+.work-foot .link + .link {
+  margin-left: 8px;
+}
+.no-work {
+  display: grid;
+  gap: 24px;
+  align-content: center;
+  height: 100%;
+  padding: 24px 40px;
+  color: var(--chalk-low);
+}
+.no-work p {
+  max-width: 44ch;
+}
+.crew-gone {
+  display: flex;
+  gap: 24px;
+}
+
+/* Enough room for words and tracks beside each other: all tracks share one scale. */
+@container work (min-width: 760px) {
+  .stations {
+    display: block;
+    width: 52%;
+    margin: 28px 0 0 auto;
+    height: 19px;
+    font-size: 13px;
+    line-height: 19px;
+    color: var(--chalk-low);
+  }
+  .stations span {
+    position: absolute;
+    transform: translateX(-50%);
+  }
+  .steps {
+    margin-top: 0;
+  }
+  .step {
+    grid-template-columns: auto minmax(0, 1fr) 52%;
+    grid-template-areas: "wires words track" "wires who track" "wires more more";
+    grid-template-rows: auto 1fr;
+  }
+  .step > .track {
+    padding-top: 53px;
+  }
+  .step-words {
+    padding-right: 24px;
+  }
+}
+@media (max-width: 899px) {
+  .approval-title {
+    width: 100%;
+  }
+  .work {
+    padding: 20px 20px 48px;
+  }
+  .step-more {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .step-more dd {
+    margin-bottom: 10px;
+  }
+}

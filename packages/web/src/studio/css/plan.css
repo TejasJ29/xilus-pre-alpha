@@ -1,0 +1,149 @@
+/* The plan before it starts: who may do what, and the window to change its steps. */
+.edit-steps {
+  margin-top: 12px;
+}
+.edit-step {
+  padding: 16px 0;
+}
+.edit-step + .edit-step {
+  border-top: 1px solid var(--seam);
+}
+.edit-head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+.edit-head > .note {
+  padding-top: 2px;
+}
+.edit-words {
+  overflow-wrap: anywhere;
+}
+.edit-words h3 {
+  font-weight: 600;
+}
+.is-removed .edit-words h3 {
+  font-weight: 400;
+  color: var(--chalk-low);
+}
+.edit-step .step-ask {
+  margin: 12px 0 0 24px;
+}
+.step-ask .buttons {
+  margin-top: 12px;
+}
+.edit-fields {
+  display: grid;
+  gap: 24px;
+  margin: 16px 0 8px 24px;
+}
+/* The question at the left and the answer at the right, as in the review windows. */
+.edit-field {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 8px 32px;
+}
+.edit-field label:not(.pick),
+.edit-field h4 {
+  display: block;
+  margin: 0;
+  font: inherit;
+  font-weight: 500;
+}
+.edit-field .field.files {
+  font: 400 13px/21px var(--code);
+}
+.edit-field .problem {
+  margin-top: 8px;
+}
+.picks {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+/* Straight in a window, between other lines (GiveStep). */
+.dialog-body > .picks {
+  margin: 14px 0;
+}
+.pick {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pick:hover,
+.pick:has(input:checked) {
+  background: var(--ink-up);
+}
+.pick:has(input:disabled) {
+  cursor: not-allowed;
+}
+.pick .note {
+  display: block;
+}
+.pick .tone-you {
+  color: var(--lamp);
+}
+/* One of several: a tile with cut corners, so it does not look like a box to tick. Layers from the top. */
+.pick input[type="radio"] {
+  --line: var(--chalk-low);
+  --mark: var(--night);
+  border: 0;
+  background:
+    linear-gradient(var(--mark), var(--mark)) center / 8px 8px no-repeat,
+    linear-gradient(var(--night), var(--night)) center / 8px 16px no-repeat,
+    linear-gradient(var(--night), var(--night)) center / 16px 8px no-repeat,
+    linear-gradient(var(--night), var(--night)) center / 12px 12px no-repeat,
+    linear-gradient(var(--line), var(--line)) center / 12px 20px no-repeat,
+    linear-gradient(var(--line), var(--line)) center / 20px 12px no-repeat;
+}
+.pick input[type="radio"]:checked {
+  --line: var(--chalk);
+  --mark: var(--tile);
+  box-shadow: none;
+}
+.step-who .is-alone {
+  width: 100%;
+}
+.foot-start .button-quiet {
+  margin-left: -8px;
+}
+.foot-line {
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
+}
+.choices-missing {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.work-note {
+  max-width: 68ch;
+  margin-top: 16px;
+}
+.unsaved {
+  display: grid;
+  gap: 12px;
+}
+.others {
+  margin-top: 24px;
+}
+.others .step-more {
+  margin-top: 12px;
+}
+
+@media (max-width: 899px) {
+  .edit-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .edit-fields,
+  .edit-step .step-ask {
+    margin-left: 0;
+  }
+  .edit-head > .buttons {
+    grid-column: 2 / -1;
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "xilus-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal control room for AI coding agents.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "start": "node start.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p packages/web",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "scan": "npm run scan:secrets && npm run scan:deps",
+    "scan:secrets": "tools\\gitleaks.exe git --no-banner --redact",
+    "scan:deps": "npm audit --audit-level=high",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run scan",
+    "smoke": "node packages/server/scripts/smoke-test.ts",
+    "build:web": "npm run build -w @acr/web",
+    "app": "npm run build:web && node packages/server/src/main.ts",
+    "release": "node --disable-warning=ExperimentalWarning packages/server/scripts/release.ts",
+    "stable": "node --disable-warning=ExperimentalWarning packages/server/scripts/stable.mjs",
+    "rollback": "node --disable-warning=ExperimentalWarning packages/server/scripts/rollback.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-security": "^4.2.1",
+    "prettier": "^3.10.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

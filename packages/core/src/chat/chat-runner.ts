@@ -1,0 +1,325 @@
+// The "Just chat" template: the user talks with one AI that can do nothing but talk. It never
+// makes plans or tasks. Each answer is a fresh run with no tools, in an empty folder of the app's
+// own, and is only shown if the run proves it really had no tools.
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmdirSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import type { OutputReader } from "../agents/adapter.ts";
+import { claudeLaunch, type RunOptions } from "../claude.ts";
+import { createClaudeReader, readInit, type InitInfo } from "../runner/record.ts";
+import { clean } from "../runner/redact.ts";
+import { pauseText } from "../run/pausing.ts";
+import { runProgram, type RunExtras, type RunResult } from "../runner/run-agent.ts";
+import { chatTaskId, listChatEvents, listChatStarts } from "../storage/chats.ts";
+import { allowancePause } from "../storage/allowance.ts";
+import type { Database } from "../storage/db.ts";
+import { saveEvent, type NewEvent } from "../storage/events.ts";
+import { buildChatPrompt, type PastTurn } from "./chat-prompt.ts";
+
+export const CHAT_MODEL = "sonnet"; // fixed here: a request can never choose it
+export const MAX_CHAT_TEXT = 8000;
+export const MAX_RUNNING_CHATS = 2; // each answer uses the user's usage allowance
+export const CHAT_TIME_LIMIT_MS = 5 * 60_000;
+// Small enough that even the worst text (6 bytes a character once escaped) stays under the
+// event log's size limit, above which an event is replaced by a preview.
+const MAX_STORED_CHARS = 10_000;
+const LIST_LIMIT = 50;
+const TITLE_CHARS = 100;
+
+// Stored as the failure of a turn that has no outcome and no running agent.
+export const CUT_OFF = "no answer was saved: the run was cut off";
+
+export type TurnState = "answering" | "ready" | "failed";
+export type Turn = {
+  text: string;
+  answer: string | null;
+  state: TurnState;
+  reason: string | null; // only when failed
+  // Set when there is no answer because the user's allowance ran low: until then (ISO 8601). Then it is no
+  // failure of the chat, and sending the text again works.
+  pausedUntil: string | null;
+  askedAt: string;
+  answeredAt: string | null;
+};
+export type Chat = { id: string; state: TurnState; reason: string | null; turns: Turn[] };
+export type ChatSummary = { id: string; title: string; createdAt: string };
+
+export type ChatRefusal =
+  { ok: false; kind: "not_found" } | { ok: false; kind: "busy"; reason: string; pausedUntil?: string };
+export type ChatResult = { ok: true; chatId: string } | ChatRefusal;
+
+export type ChatRunner = {
+  start: (text: string) => ChatResult;
+  send: (chatId: string, text: string) => ChatResult;
+  stop: (chatId: string) => ChatResult;
+  get: (chatId: string) => Chat | null;
+  list: () => ChatSummary[];
+  // What runs now, in words for the user; empty when idle.
+  running: () => string[];
+  // Stops every answer and waits until each is saved. After this nothing new starts.
+  stopRunning: () => Promise<void>;
+};
+
+export type ChatConfig = {
+  chatsDir: string; // inside the app's data folder, never in the user's project
+  command?: string; // tests pass a fake program
+  extras?: RunExtras;
+  timeoutMs?: number; // only tests shorten it
+};
+
+const notFound = { ok: false, kind: "not_found" } as const;
+const busy = (reason: string) => ({ ok: false, kind: "busy", reason }) as const;
+
+// The run must itself report an empty tool list and no MCP servers. Unknown counts as not safe.
+function initProblem(init: InitInfo): string | null {
+  if (init.tools === null) return "the run did not list its tools";
+  if (init.tools.length > 0) return "the run had tools";
+  if (init.mcpServers === null) return "the run did not list its MCP servers";
+  if (init.mcpServers > 0) return "the run loaded MCP servers";
+  return null;
+}
+
+// Watches the run for the proof, and keeps the agent's words out of the log: the answer is written
+// there once, by us, and only after the proof.
+// `onProblem` is called once, as soon as the run shows that it is not what we asked for.
+function createChatReader(
+  onProblem: (reason: string) => void,
+): OutputReader & { problem: () => string | null } {
+  const claude = createClaudeReader();
+  let reported = false;
+  let found: string | null = null;
+  const note = (problem: string | null) => {
+    if (problem === null || found !== null) return;
+    found = problem;
+    onProblem(problem);
+  };
+  return {
+    read(line) {
+      const init = readInit(line);
+      if (init !== null) {
+        reported = true;
+        note(initProblem(init));
+      }
+      const events = claude.read(line);
+      // Second proof: whatever the list said, a tool call means it had a tool.
+      if (events.some((event) => event.type === "tool_called")) note("the run used a tool");
+      const proven = reported && found === null;
+      return events.filter(
+        (e) => e.type !== "agent_message" && !(e.type === "error" && e.payload.kind === "result" && !proven),
+      );
+    },
+    outcome: () => claude.outcome(),
+    problem: () => (reported ? found : "the run did not report how it started"),
+  };
+}
+
+function checkText(text: string): string {
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  if (trimmed === "" || trimmed.length > MAX_CHAT_TEXT || trimmed.includes("\0")) {
+    throw new Error(`text must be 1 to ${MAX_CHAT_TEXT} characters`);
+  }
+  return trimmed;
+}
+
+// Puts the log back together as turns. An outcome belongs to the text before it, because a chat
+// only ever answers one text at a time.
+function readTurns(db: Database, chatId: string, answering: boolean): Turn[] {
+  const turns: Turn[] = [];
+  for (const { type, timestamp, payload } of listChatEvents(db, chatId)) {
+    if (type === "user_prompt") {
+      turns.push({
+        text: String(payload.text),
+        answer: null,
+        state: "failed",
+        reason: CUT_OFF,
+        pausedUntil: null,
+        askedAt: timestamp,
+        answeredAt: null,
+      });
+      continue;
+    }
+    const turn = turns.at(-1);
+    if (turn === undefined) continue;
+    turn.answeredAt = timestamp;
+    if (type === "agent_message") {
+      Object.assign(turn, { state: "ready", answer: String(payload.text), reason: null });
+    } else {
+      turn.reason = String(payload.reason);
+      turn.pausedUntil = typeof payload.pausedUntil === "string" ? payload.pausedUntil : null;
+    }
+  }
+  const last = turns.at(-1);
+  if (last !== undefined && answering && last.answeredAt === null) {
+    Object.assign(last, { state: "answering", reason: null });
+  }
+  return turns;
+}
+
+function failureOf(result: RunResult, problem: string | null): string | null {
+  if (result.timedOut) return "the answer took too long";
+  if (result.exitCode !== 0) return "the agent did not finish cleanly";
+  if (result.isError) return "the agent reported an error";
+  if (result.mayStillRun) return "the agent may not have ended";
+  if (problem !== null) return problem;
+  if (!result.resultText?.trim()) return "the agent gave no answer";
+  return null;
+}
+
+type Running = { stop: (reason: string) => void; done: Promise<void> };
+
+export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
+  const { chatsDir, command = "claude", extras, timeoutMs = CHAT_TIME_LIMIT_MS } = config;
+  if (!isAbsolute(chatsDir)) throw new Error("chatsDir must be an absolute path");
+  const running = new Map<string, Running>();
+  let closed = false;
+
+  function refusal(): ChatRefusal | null {
+    if (closed) return busy("the server is shutting down");
+    if (running.size >= MAX_RUNNING_CHATS) {
+      return busy(`${MAX_RUNNING_CHATS} chat answers are already running`);
+    }
+    const pause = allowancePause(db);
+    return pause === null ? null : { ...busy(pauseText(pause)), pausedUntil: pause.until };
+  }
+
+  function saveOutcome(chatId: string, event: Pick<NewEvent, "type" | "payload">): void {
+    saveEvent(db, { ...event, taskId: chatTaskId(chatId), agentId: "chat" });
+  }
+
+  function saveFailure(chatId: string, reason: string, pausedUntil?: string): void {
+    saveOutcome(chatId, { type: "error", payload: { kind: "chat", chatId, reason, pausedUntil } });
+  }
+
+  // A new empty folder for every run: nothing an earlier run left behind can be in it.
+  function makeFolder(): string {
+    /* eslint-disable security/detect-non-literal-fs-filename -- our own data folder */
+    mkdirSync(chatsDir, { recursive: true });
+    return mkdtempSync(join(chatsDir, "run-"));
+    /* eslint-enable security/detect-non-literal-fs-filename */
+  }
+
+  // rmdir only removes an empty folder, so it can never delete anything of value.
+  function removeFolder(dir: string): void {
+    try {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- a folder we just made
+      rmdirSync(dir);
+    } catch {
+      // left behind: harmless
+    }
+  }
+
+  function answer(chatId: string, text: string, history: PastTurn[], chatStart: boolean): void {
+    const cwd = makeFolder();
+    try {
+      saveEvent(db, {
+        type: "user_prompt",
+        taskId: chatTaskId(chatId),
+        payload: { source: "dashboard", chatId, chatStart, text: clean(text, MAX_STORED_CHARS) },
+      });
+    } catch (err) {
+      removeFolder(cwd);
+      throw err;
+    }
+
+    const options: RunOptions = {
+      prompt: buildChatPrompt(history, text),
+      cwd,
+      model: CHAT_MODEL,
+      tools: [], // becomes --tools "": no built-in tools at all
+      sandboxed: true, // no settings files and no MCP servers
+      talkOnly: true, // no CLAUDE.md, and no second copy of the chat outside our log
+      // No resumeSessionId: see chat-prompt.ts.
+    };
+    // Remembered here too: a stop after the process exited must still not show an answer.
+    let stopReason: string | null = null;
+    const stopRun = (reason: string) => {
+      stopReason ??= reason;
+      run.stop();
+    };
+    // An agent with tools must not go on working, even if nobody would see its answer.
+    const reader = createChatReader(stopRun);
+    const run = runProgram(
+      db,
+      { taskId: chatTaskId(chatId), agentId: "chat", cwd, timeoutMs },
+      { launch: () => claudeLaunch(options), reader },
+      command,
+      extras,
+    );
+
+    const done = run.done
+      .then((result) => {
+        if (stopReason !== null) return saveFailure(chatId, stopReason);
+        const failure = failureOf(result, reader.problem());
+        // Claude can refuse in the middle of an answer.
+        const pause = failure === null ? null : allowancePause(db);
+        if (pause !== null) return saveFailure(chatId, pauseText(pause), pause.until);
+        if (failure !== null) return saveFailure(chatId, failure);
+        const stored = clean(result.resultText ?? "", MAX_STORED_CHARS);
+        saveOutcome(chatId, { type: "agent_message", payload: { chatId, text: stored } });
+      })
+      // The turn then reads as cut off. Only a short line: never the answer, which may hold secrets.
+      .catch((err: unknown) => console.error(`could not save chat ${chatId}: ${clean(String(err), 200)}`))
+      .finally(() => {
+        running.delete(chatId);
+        removeFolder(cwd);
+      });
+    running.set(chatId, { stop: stopRun, done });
+  }
+
+  function start(text: string): ChatResult {
+    const checked = checkText(text);
+    const refused = refusal();
+    if (refused !== null) return refused;
+    const chatId = randomUUID();
+    answer(chatId, checked, [], true);
+    return { ok: true, chatId };
+  }
+
+  function send(chatId: string, text: string): ChatResult {
+    const checked = checkText(text);
+    const turns = readTurns(db, chatId, false);
+    if (turns.length === 0) return notFound;
+    if (running.has(chatId)) return busy("the chat is still answering");
+    const refused = refusal();
+    if (refused !== null) return refused;
+    const history = turns.map((turn) => ({ user: turn.text, assistant: turn.answer }));
+    answer(chatId, checked, history, false);
+    return { ok: true, chatId };
+  }
+
+  function stop(chatId: string): ChatResult {
+    const run = running.get(chatId);
+    if (run !== undefined) {
+      run.stop("stopped by the user");
+      return { ok: true, chatId };
+    }
+    return listChatEvents(db, chatId).length === 0 ? notFound : busy("the chat is not answering");
+  }
+
+  function get(chatId: string): Chat | null {
+    const turns = readTurns(db, chatId, running.has(chatId));
+    const last = turns.at(-1);
+    return last === undefined ? null : { id: chatId, state: last.state, reason: last.reason, turns };
+  }
+
+  function list(): ChatSummary[] {
+    return listChatStarts(db, LIST_LIMIT).map(({ chatId, text, timestamp }) => ({
+      id: chatId,
+      title: text.slice(0, TITLE_CHARS),
+      createdAt: timestamp,
+    }));
+  }
+
+  async function stopRunning(): Promise<void> {
+    closed = true;
+    const runs = [...running.values()];
+    for (const run of runs) run.stop("the app was closed");
+    // runProgram always settles, at the latest a grace time after the stop.
+    await Promise.all(runs.map((run) => run.done));
+  }
+
+  const runningNow = () =>
+    running.size === 0 ? [] : [running.size === 1 ? "1 chat" : `${running.size} chats`];
+
+  return { start, send, stop, get, list, running: runningNow, stopRunning };
+}

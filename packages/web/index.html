@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.svg" />
+    <title>Tessera</title>
+  </head>
+  <body>
+    <div id="app-shell" class="flex h-screen w-screen overflow-hidden bg-[#000000] text-[#F4F4F5]">
+      <div id="sidebar-mount" data-window="sidebar" class="h-full shrink-0"></div>
+      <div
+        id="sidebar-splitter"
+        data-drag="pane:sidebar"
+        class="tessera-splitter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Width of the sidebar"
+        tabindex="0"
+      ></div>
+      <div class="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#000000]">
+        <header
+          id="topbar-mount"
+          class="z-30 flex h-12 shrink-0 items-center justify-between border-b border-[#1F1F23] bg-[#060607] px-4"
+        ></header>
+        <div id="allowance-mount" class="z-30 shrink-0"></div>
+        <main id="main-area" class="relative flex-1 overflow-hidden bg-[#000000]">
+          <canvas
+            id="pixel-grid"
+            class="pointer-events-none absolute inset-0 z-0"
+            aria-hidden="true"
+          ></canvas>
+          <div id="screen-dissolve" class="pointer-events-none absolute inset-0 z-40 hidden"></div>
+          <div id="screen-mount" class="relative z-10 h-full w-full"></div>
+        </main>
+      </div>
+    </div>
+    <div id="modal-mount"></div>
+    <div id="toast-mount" class="pointer-events-none fixed top-16 right-5 z-[60]"></div>
+    <script type="module" src="/src/tessera/screen.js"></script>
+  </body>
+</html>

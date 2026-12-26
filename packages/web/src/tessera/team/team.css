@@ -1,0 +1,467 @@
+/* The team window. Everything starts with tp-, so nothing here touches the rest of the page.
+   Cards measure their text in cqw (hundredths of their own width): the small card in the grid and the
+   large one on the left then look the same at every size, which the flip needs. */
+.tp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.72);
+}
+.tp-window {
+  --card-height: min(258px, calc((100vh - 172px) / 2));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* The cards need this much room, however small the user pulls the window. */
+  min-width: min(620px, calc(100vw - 32px));
+  min-height: min(560px, calc(100vh - 24px));
+  width: min(820px, calc(100vw - 32px));
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+  border: 1px solid #27272a;
+  border-radius: 10px;
+  background: #0a0a0b;
+  color: #f4f4f5;
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
+  outline: none;
+}
+.tp-window [hidden] {
+  display: none !important;
+}
+.tp-window button {
+  cursor: pointer;
+}
+.tp-window :is(button, input, textarea):focus-visible {
+  outline: 2px solid #8b5cf6;
+  outline-offset: 2px;
+}
+.tp-window svg {
+  flex-shrink: 0;
+}
+
+.tp-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  height: 68px;
+  padding: 0 20px;
+  border-bottom: 1px solid #1f1f23;
+}
+.tp-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.tp-head h2 {
+  font-size: 16px;
+  font-weight: 500;
+}
+.tp-head p {
+  font-size: 12px;
+  color: #a1a1aa;
+}
+.tp-square {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #27272a;
+  border-radius: 6px;
+  background: #111113;
+  color: #a1a1aa;
+}
+.tp-square:hover {
+  color: #f4f4f5;
+}
+.tp-square svg {
+  width: 16px;
+  height: 16px;
+}
+
+.tp-stage {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  padding: 20px;
+}
+.tp-grid {
+  position: relative; /* the cards are measured from here */
+  display: grid;
+  grid-template-columns: repeat(3, calc(var(--card-height) * 5 / 7));
+  gap: 16px 28px;
+  justify-content: center;
+}
+
+.tp-card,
+.tp-flyer {
+  aspect-ratio: 5 / 7;
+  container-type: inline-size;
+}
+.tp-card {
+  position: relative;
+  height: var(--card-height);
+  border-radius: 10px;
+  text-align: left;
+  transition: transform 160ms ease;
+}
+.tp-card:hover {
+  transform: translateY(-4px);
+}
+.tp-card.tp-away {
+  opacity: 0; /* not visibility: a hidden card could not take the focus on the way back */
+}
+
+.tp-flyer {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  width: 260px;
+  max-height: calc(100% - 40px);
+  perspective: 1200px;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.tp-turner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+.tp-turner .tp-face {
+  backface-visibility: hidden;
+}
+.tp-turner .tp-back {
+  transform: rotateY(180deg);
+}
+
+.tp-face {
+  --tone: #8b5cf6;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, #27272a);
+  border-radius: 5.5cqw;
+  padding: 5cqw;
+  background: linear-gradient(170deg, #1b1b20, #0e0e10 60%);
+}
+[data-id="data-science"] .tp-face {
+  --tone: #22c55e;
+}
+[data-id="security-tool"] .tp-face {
+  --tone: #f59e0b;
+}
+[data-id="mobile"] .tp-face {
+  --tone: #38bdf8;
+}
+[data-id="custom"] .tp-face {
+  --tone: #f472b6;
+}
+[data-id="just-chat"] .tp-face {
+  --tone: #a1a1aa;
+}
+.tp-art {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--tone) 25%, #1f1f23);
+  border-radius: 3cqw;
+  background: #070708;
+}
+.tp-art > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--tone);
+}
+.tp-emblem,
+.tp-back-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30cqw;
+  height: 30cqw;
+  border: 1px solid var(--tone);
+  border-radius: 5cqw;
+  background: #0a0a0b;
+  color: var(--tone);
+}
+.tp-emblem svg,
+.tp-back-icon svg {
+  width: 15cqw;
+  height: 15cqw;
+}
+.tp-name {
+  margin-top: 5cqw;
+  font-size: 9cqw;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #f4f4f5;
+}
+.tp-line {
+  margin-top: 1.5cqw;
+  font-size: 6.4cqw;
+  line-height: 1.35;
+  color: #a1a1aa;
+}
+.tp-foot {
+  margin-top: 4cqw;
+  font-size: 6cqw;
+  color: var(--tone);
+}
+.tp-back {
+  padding: 9cqw;
+}
+.tp-back .tp-line {
+  font-size: 5.6cqw;
+}
+.tp-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 2cqw;
+  margin-top: auto;
+  font-size: 5.2cqw;
+  color: #d4d4d8;
+}
+.tp-examples span:first-child {
+  color: var(--tone);
+}
+
+.tp-team {
+  position: absolute;
+  inset: 20px 20px 20px 304px;
+  display: flex;
+  flex-direction: column;
+  will-change: transform, opacity;
+}
+.tp-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 6px 2px 2px;
+}
+.tp-members {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tp-member {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #1f1f23;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #111113;
+}
+.tp-who {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tp-who strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+.tp-who span {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #a1a1aa;
+}
+.tp-small,
+.tp-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #27272a;
+  border-radius: 6px;
+  background: #18181b;
+  color: #d4d4d8;
+  font-size: 12px;
+}
+.tp-small {
+  padding: 4px 9px;
+}
+.tp-small:hover,
+.tp-button:hover {
+  border-color: #52525b;
+  color: #f4f4f5;
+}
+.tp-locked,
+.tp-locked:hover {
+  border-color: transparent;
+  background: none;
+  color: #8b8b94;
+}
+.tp-window .tp-locked {
+  cursor: help;
+}
+.tp-small svg,
+.tp-button svg {
+  width: 13px;
+  height: 13px;
+}
+.tp-auto {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgb(139 92 246 / 50%);
+  border-radius: 8px;
+  background: rgb(139 92 246 / 12%);
+}
+.tp-auto[hidden],
+.tp-or[hidden],
+.tp-help[hidden] {
+  display: none;
+}
+.tp-auto-icon {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  color: #a78bfa;
+}
+.tp-auto-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.tp-or {
+  margin: 12px 2px 4px;
+  font-size: 12px;
+  color: #a1a1aa;
+}
+.tp-help {
+  margin: 14px 2px 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #a1a1aa;
+}
+.tp-help strong {
+  font-weight: 500;
+  color: #e4e4e7;
+}
+.tp-removed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tp-removed:not(:empty) {
+  margin-top: 10px;
+}
+.tp-removed .tp-small {
+  border-style: dashed;
+  background: none;
+}
+
+.tp-form {
+  margin-top: 10px;
+  border: 1px solid #8b5cf6;
+  border-radius: 8px;
+  padding: 12px;
+  background: #111113;
+}
+.tp-form label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #d4d4d8;
+}
+.tp-form :is(input, textarea) {
+  width: 100%;
+  resize: none;
+  border: 1px solid #27272a;
+  border-radius: 6px;
+  padding: 7px 10px;
+  background: #0a0a0b;
+  color: #f4f4f5;
+  font-size: 13px;
+}
+.tp-form .tp-problem {
+  margin: 2px 0 4px;
+}
+.tp-form ::placeholder {
+  color: #71717a;
+}
+.tp-form [aria-invalid="true"] {
+  border-color: #ef4444;
+}
+.tp-problem {
+  min-height: 18px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #f87171;
+}
+.tp-form-end,
+.tp-end {
+  display: flex;
+  gap: 8px;
+}
+.tp-form-end {
+  justify-content: flex-end;
+}
+.tp-end {
+  flex-shrink: 0;
+  justify-content: space-between;
+}
+.tp-end .tp-main {
+  margin-left: auto;
+}
+.tp-button {
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.tp-main,
+.tp-main:hover {
+  border-color: #7c3aed;
+  background: #7c3aed;
+  color: #ffffff;
+}
+.tp-main:hover {
+  background: #6d28d9;
+}
+
+.tp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tp-card {
+    transition: none;
+  }
+}
+/* The team no longer fits beside the card: the card gives way, the team is what matters. */
+@media (max-width: 700px) {
+  .tp-stage {
+    overflow-y: auto;
+  }
+  .tp-grid {
+    grid-template-columns: repeat(2, calc(var(--card-height) * 5 / 7));
+  }
+  .tp-flyer {
+    visibility: hidden;
+  }
+  .tp-team {
+    inset: 20px;
+  }
+}

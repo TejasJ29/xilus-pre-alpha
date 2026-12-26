@@ -1,0 +1,10 @@
+{
+  "name": "@acr/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent runner, storage and gates. Never depends on the UI or the desktop shell.",
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

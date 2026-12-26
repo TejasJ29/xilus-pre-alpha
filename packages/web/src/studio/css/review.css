@@ -1,0 +1,217 @@
+.question {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 4px 32px;
+  padding: 20px 0;
+}
+.question + .question {
+  border-top: 1px solid var(--seam);
+}
+.question h3 {
+  font-weight: 600;
+}
+.answer {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
+.answer h4 {
+  margin-top: 12px;
+  color: var(--chalk-low);
+}
+.answer .button {
+  justify-self: start;
+}
+.final-steps li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: baseline;
+}
+.final-steps li + li {
+  margin-top: 10px;
+}
+.ask-lead {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ask-lead .field {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 30vh;
+  padding-block: 8px;
+}
+.check-lines {
+  display: grid;
+  gap: 8px;
+}
+.check-lines li {
+  position: relative;
+  padding-left: 20px;
+}
+.check-lines li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  width: 8px;
+  height: 8px;
+  background: var(--tile);
+}
+.check-lines b {
+  font-weight: 600;
+}
+.check-lines .check-open::before {
+  background: none;
+  border: 2px solid var(--chalk-low);
+}
+.check-lines .check-bad::before {
+  background: var(--coral);
+}
+.check-bad b {
+  color: var(--coral);
+}
+.found {
+  display: grid;
+  gap: 6px;
+}
+.found h4 {
+  margin-top: 4px;
+}
+.found pre,
+.found-text {
+  max-height: 260px;
+  overflow: auto;
+  padding: 12px;
+  font: 400 13px/20px var(--code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--night);
+}
+details > summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+}
+.raw {
+  min-width: 0;
+}
+.raw > p,
+.raw > .files {
+  margin-top: 8px;
+}
+.raw-file {
+  margin-top: 12px;
+}
+.raw-lines {
+  margin-top: 6px;
+  max-height: 420px;
+  overflow: auto;
+  background: var(--night);
+  font: 400 13px/20px var(--code);
+}
+.raw-lines table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+.raw-lines td {
+  padding: 0 12px 0 0;
+  white-space: pre;
+}
+.raw-lines .line-sign {
+  min-width: 28px;
+  padding: 0 0 0 10px;
+  user-select: none;
+}
+.line-added {
+  background: #21153f;
+  color: #dccfff;
+}
+.line-removed {
+  background: #35150f;
+  color: #ffc4ba;
+}
+/* The sign stands for something that a screen does not show. */
+.raw-lines mark {
+  background: var(--lamp);
+  color: var(--night);
+}
+.line-same,
+.line-place,
+.line-note {
+  color: var(--chalk-low);
+}
+.review-note {
+  display: grid;
+  gap: 8px;
+  padding: 20px 0 8px;
+  border-top: 1px solid var(--seam);
+}
+.review-note .field {
+  min-height: 84px;
+}
+.review-note label {
+  font-weight: 600;
+}
+.dialog-body > .problem,
+.dialog-body > .tone-you,
+.dialog-body > .tone-problem {
+  margin: 8px 0;
+}
+.dialog-body > p + .step-ask {
+  margin-top: 14px;
+}
+.dialog-body > .step-ask {
+  margin: 8px 0 12px;
+}
+.foot-start {
+  margin-right: auto;
+}
+.window-text {
+  display: grid;
+  gap: 14px;
+}
+.tick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  margin-top: 16px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.tick input,
+.pick input {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  background: var(--night);
+  border: 2px solid var(--chalk-low);
+  cursor: inherit;
+}
+.tick input:checked,
+.pick input[type="checkbox"]:checked {
+  background: var(--tile);
+  border-color: var(--chalk);
+  box-shadow: inset 0 0 0 3px var(--night);
+}
+@media (max-width: 899px) {
+  .question {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dialog-foot {
+    justify-content: stretch;
+  }
+  .dialog-foot > .button {
+    flex: 1 1 auto;
+  }
+  .foot-start {
+    order: 9;
+    width: 100%;
+  }
+}

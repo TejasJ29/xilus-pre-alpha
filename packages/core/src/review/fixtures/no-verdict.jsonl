@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","tools":["Read","Grep","Glob"],"mcp_servers":[],"session_id":"22222222-2222-4222-8222-222222222222","model":"claude-sonnet-5-5"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Reviewing the change."}]}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"22222222-2222-4222-8222-222222222222","total_cost_usd":0.001,"result":"Looks good to me"}

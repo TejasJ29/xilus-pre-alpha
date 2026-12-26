@@ -1,0 +1,13 @@
+# Docs are written by hand; leave their formatting alone.
+*.md
+package-lock.json
+node_modules/
+.npm-cache/
+sandbox/
+tools/
+.tmp/
+.release/
+coverage/
+.claude/settings.local.json
+data/
+.claude/worktrees/

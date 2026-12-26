@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+/* Design tokens. Tailwind 4 turns these into utilities: ease-out-soft, animate-flash, animate-shimmer. */
+@theme {
+  /* One soft "settle" curve for every transition, so the page moves the same way everywhere. */
+  --ease-out-soft: cubic-bezier(0.2, 0, 0, 1);
+
+  /* A new activity row glows briefly so the eye finds it. */
+  --animate-flash: flash 1.5s var(--ease-out-soft);
+  /* Placeholder cards while the lead agent is planning. */
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes flash {
+    from {
+      background-color: color-mix(in oklab, var(--color-sky-500) 15%, transparent);
+    }
+    to {
+      background-color: transparent;
+    }
+  }
+
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+}
+
+/* Dark theme for the whole page: tells the browser to use dark scrollbars and form controls too. */
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--color-zinc-950);
+    color: var(--color-zinc-100);
+  }
+
+  body {
+    @apply antialiased;
+  }
+}

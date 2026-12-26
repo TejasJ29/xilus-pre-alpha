@@ -1,0 +1,22 @@
+{
+  // Type checking only: Node runs the .ts files directly, so nothing is compiled.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    // Node imports files with their .ts extension.
+    "allowImportingTsExtensions": true,
+    // Only TypeScript that Node can run by stripping types (no enums, no namespaces).
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true
+  },
+  "include": ["packages/**/*.ts", "*.config.ts"],
+  "exclude": ["node_modules", "sandbox", "packages/web", ".npm-cache", "tools", ".tmp"]
+}
