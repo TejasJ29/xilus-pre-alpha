@@ -302,7 +302,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   registerPlanRoutes(app, db, planning, runner.reviewState, fail);
   registerAgentRoutes(app, planning.agents, options.connections, fail);
   registerRunRoutes(app, runner, fail);
-  registerUsageRoutes(app, db, fail);
+  registerUsageRoutes(app, db, planning, fail);
   if (options.projects) registerProjectRoutes(app, options.projects, fail);
   if (options.chat) registerChatRoutes(app, options.chat, fail);
   if (options.leadChat) registerLeadChatRoutes(app, options.leadChat, fail);

@@ -36,6 +36,7 @@ export const EVENT_TYPES = [
   "allowance_seen",
   "allowance_limits_set",
   "allowance_ignored",
+  "plan_limit_seen", // the same of another AI, only to be shown (tool-usage.ts)
   "user_prompt",
   "plan_proposed",
   "plan_failed",

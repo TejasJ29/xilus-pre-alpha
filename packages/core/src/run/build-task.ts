@@ -54,7 +54,7 @@ export type BuildConfig = {
   // never counts as passed.
   checks?: ChecksConfig;
   shadow?: ShadowConfig; // only for tests
-  agentsAtOnce?: AgentCountOptions; // only for tests
+  agentsAtOnce?: AgentCountOptions;
   // The rest is only for tests: a fake program instead of the agent's own, and a separate hooks folder.
   command?: string;
   extras?: RunExtras;

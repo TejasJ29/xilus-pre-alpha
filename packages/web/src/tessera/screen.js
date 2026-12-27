@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
+  ChevronDown,
   ChevronRight,
   Clock,
   Command,
@@ -40,6 +41,9 @@ import {
   ZoomOut,
 } from "lucide";
 import { openOtherPage, STUDIO } from "../other-page.ts";
+import { readSaved, writeSaved } from "../studio/lib/saved.ts";
+import { usageHtml } from "./usage-view.js";
+import { usageCards } from "./usage.ts";
 import { loadToken, OLD_LINK_TEXT } from "../token.ts";
 import { agentsText, settingFrom, slotsText, upToText } from "./agents-at-once.ts";
 import { agentsHtml } from "./agents-at-once-view.js";
@@ -85,7 +89,7 @@ import {
   syncPixelWaveCanvases,
 } from "./design.js";
 import { acceptedBy, checksChanged, checksOfStep, finalSteps } from "./final-steps.ts";
-import { allowanceNote, runFromPlan, shortTitle, summaryState, timeAgo } from "./runs.ts";
+import { runFromPlan, shortTitle, summaryState, timeAgo } from "./runs.ts";
 import { openTeamPicker } from "./team/picker.js";
 import { activeMembers, teamResult } from "./team/team.ts";
 import {
@@ -128,6 +132,7 @@ const icons = {
   BarChart3,
   CheckCircle2,
   ChevronLeft,
+  ChevronDown,
   ChevronRight,
   Clock,
   Command,
@@ -168,6 +173,8 @@ const appState = {
   templates: [], // everything the server says about them
   agents: [],
   allowance: null,
+  usage: null, // of every AI in use
+  hasUsageFailed: false,
   agentsAtOnce: null, // how many can work at the same time, and why; null: not known
   approvalMode: null, // "auto": the Lead accepts finished steps; "manual": the user; null: not known
   limits: null, // what is typed in the settings for the two limits
@@ -224,7 +231,10 @@ const connectors = createConnectors({
   api,
   redraw: () => showModals(),
   onSwitched: () => {
-    void loadAgents().then(() => renderScreen());
+    void loadAgents().then(() => {
+      renderSidebar();
+      renderScreen();
+    });
   },
 });
 
@@ -242,15 +252,9 @@ const countActive = () =>
 const isToolReady = (tool) =>
   appState.agents.some((agent) => agent.available && agent.id.split("-")[0] === tool.toLowerCase());
 
-function getMeters() {
-  return [
-    ["five_hour", "5 hours"],
-    ["seven_day", "Week"],
-  ].map(([id, label]) => {
-    const reading = appState.allowance?.windows.find((w) => w.window === id);
-    return { label, usedPct: reading?.percent ?? null, isPaused: appState.allowance?.pause?.window === id };
-  });
-}
+// Open until the user closes it; the browser remembers it.
+const USAGE_OPEN = "tessera-usage-open";
+const isUsageOpen = () => readSaved(USAGE_OPEN) !== "no";
 
 function applyStyles(root) {
   for (const el of root.querySelectorAll("[data-style]")) {
@@ -358,6 +362,7 @@ function drawSidebar() {
   const activeSlotCount = countActive();
   // Drawing it anew must not send the list back to its top.
   const listTop = document.getElementById("sidebar-list")?.scrollTop ?? 0;
+  const usageTop = document.getElementById("usage-list")?.scrollTop ?? 0;
   const projectsTop = document.getElementById("project-list")?.scrollTop ?? 0;
   document.getElementById("sidebar-splitter").classList.toggle("hidden", appState.sidebarCollapsed);
   if (appState.sidebarCollapsed) mount.style.width = "";
@@ -456,20 +461,6 @@ function drawSidebar() {
     )
     .join("");
 
-  const metersHtml = getMeters()
-    .map(
-      (m) => `
-    <div class="space-y-1">
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="text-[#A1A1AA]">${escapeHtml(m.label)}</span>
-        <span class="font-mono text-[10px] text-[#71717A]">${m.usedPct === null ? "no reading yet" : `${m.usedPct}%`}</span>
-      </div>
-      ${renderPixelProgressBar(m.usedPct ?? 0, 10, m.isPaused ? "amber" : "purple", false)}
-    </div>
-  `,
-    )
-    .join("");
-
   mount.innerHTML = `
     <aside class="flex h-full w-full flex-col border-r border-[#1F1F23] bg-[#060607]">
       <div class="flex h-12 items-center justify-between border-b border-[#1F1F23] px-3.5">
@@ -521,12 +512,11 @@ function drawSidebar() {
       </div>
 
       <div class="border-t border-[#1F1F23] bg-[#080809] p-3">
-        <div class="mb-2 flex items-center justify-between">
-          <span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Claude allowance</span>
+        <div class="mb-1 flex items-center justify-between">
+          <span class="font-pixel text-[9px] uppercase tracking-widest text-[#A1A1AA]">At work</span>
           <span class="font-mono text-[10px] text-[#A1A1AA]" title="${escapeHtml(agentsWhy())}">${slotsText(appState.agentsAtOnce)} agents</span>
         </div>
-        <div class="space-y-2">${metersHtml}</div>
-        <p class="mt-2 text-[11px] leading-snug text-[#71717A]" title="Claude tells this app its numbers only while one of its own agents runs. What you use in other Claude windows shows up at the next run.">${escapeHtml(allowanceNote(appState.allowance?.windows ?? []))}</p>
+        ${usageHtml({ tools: appState.usage, pause: appState.allowance?.pause, isOpen: isUsageOpen(), hasFailed: appState.hasUsageFailed })}
         <button type="button" data-action="open-connect" class="mt-3 flex w-full items-center gap-2 rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
           <i data-lucide="plug" class="h-3.5 w-3.5"></i>Connect your AI
         </button>
@@ -539,6 +529,7 @@ function drawSidebar() {
   `;
   document.getElementById("sidebar-list").scrollTop = listTop;
   document.getElementById("project-list")?.scrollTo(0, projectsTop);
+  document.getElementById("usage-list")?.scrollTo(0, usageTop);
   document
     .getElementById("project-search")
     ?.addEventListener("input", (e) => projects.search(e.target.value));
@@ -2367,8 +2358,11 @@ function followNewestPlan() {
 }
 
 async function loadAgents() {
-  const agents = await api.get("/api/agents");
+  // Together, because a switch or another Lead changes both.
+  const [agents, usage] = await Promise.all([api.get("/api/agents"), api.get("/api/usage/tools")]);
   if (agents.ok) appState.agents = agents.data;
+  if (usage.ok) appState.usage = usage.data;
+  appState.hasUsageFailed = !usage.ok;
 }
 
 async function loadPlans() {
@@ -2436,7 +2430,8 @@ async function refreshNow() {
   }
   const { runs, allowance, chats, chat, chatProblem, approvalMode, agentsAtOnce } = appState;
   // The note is in here because it changes as time goes by.
-  const note = allowanceNote(allowance?.windows ?? []);
+  const { usage, hasUsageFailed } = appState;
+  const note = [usage === null, hasUsageFailed, usageCards(usage ?? [], allowance?.pause)];
   const text = JSON.stringify([
     ...[runs, allowance, note, chats, chat, chatProblem, approvalMode, agentsAtOnce],
     justChat.shown(),
@@ -2639,6 +2634,14 @@ const ACTIONS = new Map([
   ["clear-selection", () => selectTask(null)],
   ["task-action", (el) => void taskAction(el.dataset.runId, el.dataset.taskId, el.dataset.op)],
   ["panel-action", (el) => void panelAction(el.dataset.op)],
+  [
+    "toggle-usage",
+    () => {
+      writeSaved(USAGE_OPEN, isUsageOpen() ? "no" : "yes");
+      renderSidebar();
+      paint();
+    },
+  ],
   ["allowance-go-on", () => openPanel({ kind: "go-on" })],
   ["allowance-continue", () => void continueWork()],
   ["save-limits", () => void saveLimits()],

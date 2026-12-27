@@ -3,6 +3,7 @@
 // An adapter only describes the tool: how to start it and how to read what it prints. The rules are
 // not here, so no adapter can weaken them: own worktree, time limit, stop, event log and cleaning
 // are in runner/run-agent.ts; allowed files, .git checks and the commit in run/.
+import type { PlanLimit } from "../storage/tool-usage.ts";
 import type { FileAnswer, FileWork } from "../runner/file-tools.ts";
 import type { EventType } from "../storage/events.ts";
 
@@ -136,6 +137,8 @@ export type AgentAdapter = {
   canLead?: boolean;
   // It can also be the Lead, the reviewer or the chat, if the user chooses it (agents/crew.ts).
   canThink?: boolean;
+  // What a line of its output says about the limits of the user's plan. Only shown to the user.
+  planLimits?: (line: Record<string, unknown>) => PlanLimit[];
   // For a tool whose sign-in lies beside its settings: a folder of the app, so that a run takes nothing from
   // the settings the user has for their own work. The variable tells the tool where it is. The user signs in
   // there with the tool's own command, and the app never opens what the tool keeps in it.

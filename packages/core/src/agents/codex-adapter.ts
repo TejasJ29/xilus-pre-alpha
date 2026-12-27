@@ -7,6 +7,7 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentAdapter, LimitsProof, ModelOffer, ModelPick } from "./adapter.ts";
 import { builderTalk, checkProofTalk, NOBODY, proofTalk, serverArgs, type Service } from "./codex-proof.ts";
+import { readCodexLimits } from "./codex-limits.ts";
 import { createCodexReader } from "./codex-reader.ts";
 import { hideAccount } from "./hide-account.ts";
 
@@ -111,6 +112,7 @@ export function createCodexAdapter({ home, model, testServer }: CodexOptions): A
       return { args: serverArgs(service), conversation: builderTalk(service, prompt, readOnly) };
     },
     createReader: createCodexReader,
+    planLimits: (line) => readCodexLimits(line),
     hideAccount,
     proof: proofWith(home, settings),
   };

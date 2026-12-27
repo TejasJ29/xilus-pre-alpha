@@ -4,7 +4,11 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { goOnAnyway, readAllowance, saveLimits } from "../../core/src/storage/allowance.ts";
+import type { Crew } from "../../core/src/agents/crew.ts";
+import { KNOWN_TOOLS } from "../../core/src/agents/known-tools.ts";
+import type { AgentRegistry } from "../../core/src/agents/registry.ts";
 import type { Database } from "../../core/src/storage/db.ts";
+import { usageByTool } from "../../core/src/storage/tool-usage.ts";
 import { usageSummary } from "../../core/src/storage/usage.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,6 +34,7 @@ const emptyBody = z.strictObject({}).nullish();
 export function registerUsageRoutes(
   app: FastifyInstance,
   db: Database,
+  { agents, crew }: { agents: Pick<AgentRegistry, "availableIds" | "find">; crew?: Pick<Crew, "view"> },
   fail: (reply: FastifyReply, status: number) => FastifyReply,
 ): void {
   // days=1 is the last 24 hours. The window is computed here, never taken from the request.
@@ -43,6 +48,23 @@ export function registerUsageRoutes(
       until: until.toISOString(),
     };
     return { ...usageSummary(db, window), ...window };
+  });
+
+  // Every AI that can work now, was chosen for a job or worked in the last day, the Lead's first.
+  app.get("/api/usage/tools", async (request, reply) => {
+    if (!z.strictObject({}).safeParse(request.query).success) return fail(reply, 400);
+    const used = usageByTool(db);
+    const members = Object.values(crew?.view() ?? {}).filter(({ isChosen }) => isChosen);
+    const able = agents.availableIds().flatMap((id) => {
+      const found = agents.find(id);
+      return found.ok ? [found.adapter.id] : [];
+    });
+    const ids = new Set([...members.map(({ tool }) => tool), ...able, ...used.keys()]);
+    return [...ids].map((id) => ({
+      id,
+      name: KNOWN_TOOLS.find((tool) => tool.id === id)?.name ?? id,
+      ...(used.get(id) ?? { limits: [], day: { read: 0, written: 0 } }),
+    }));
   });
 
   app.get("/api/allowance", async (request, reply) => {

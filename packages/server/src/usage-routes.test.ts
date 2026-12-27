@@ -231,3 +231,20 @@ describe("the allowance routes", () => {
     expect(res.statusCode).toBe(403);
   });
 });
+
+test("the usage of every AI: those that can work, and those that worked", async () => {
+  const url = "/api/usage/tools";
+  expect((await app.inject({ method: "GET", url, headers: goodHost })).statusCode).toBe(401);
+  recordReadings(db, { agentId: "lead" }, [
+    { window: "five_hour", percent: 30, rejected: false, resetsAt: new Date(+NOW + HOUR).toISOString() },
+  ]);
+  const usage = { input_tokens: 100, output_tokens: 7 };
+  saveEvent(db, { type: "usage_recorded", agentId: "lead", payload: { usage, tool: "codex" } });
+  const reply = await app.inject({ method: "GET", url, headers: { ...goodHost, ...auth } });
+  expect(reply.json()).toMatchObject([
+    { id: "claude", name: "Claude Code", limits: [{ minutes: 300, percent: 30 }], day: { read: 0 } },
+    { id: "codex", name: "Codex", limits: [], day: { read: 100, written: 7 } },
+  ]);
+  const odd = await app.inject({ method: "GET", url: `${url}?a=1`, headers: { ...goodHost, ...auth } });
+  expect(odd.statusCode).toBe(400);
+});

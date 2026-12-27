@@ -28,6 +28,7 @@ import {
   type ToolSettings,
 } from "../claude.ts";
 import { killTree } from "../process-tree.ts";
+import { recordPlanLimits } from "../storage/tool-usage.ts";
 import { recordReadings, type WindowReading } from "../storage/allowance.ts";
 import type { Database } from "../storage/db.ts";
 import { markProgram, thisApp } from "../old-program.ts";
@@ -57,6 +58,7 @@ export type RunLimits = {
   onStarted?: (pid: number) => void;
   // Every output line counts: one that is not a JSON object is then lost output too.
   strictOutput?: boolean;
+  tool?: Pick<AgentAdapter, "id" | "planLimits">; // when it is not Claude: for the count of its usage
 };
 
 export type RunAgentOptions = RunOptions & RunLimits;
@@ -150,6 +152,22 @@ export function runProgram(
     }
   }
 
+  // The same for another AI.
+  function savePlanLimits(line: Record<string, unknown>) {
+    const { tool, agentId } = opts;
+    if (tool?.planLimits === undefined) return;
+    try {
+      const seen = tool.planLimits(line);
+      if (seen.length > 0) recordPlanLimits(db, { tool: tool.id, agentId }, seen);
+    } catch (err) {
+      console.error(`could not save the limits of ${tool.id}: ${errorMessage(err)}`);
+    }
+  }
+  const withTool = (event: NewEvent): NewEvent =>
+    opts.tool !== undefined && event.type === "usage_recorded"
+      ? { ...event, payload: { ...event.payload, tool: opts.tool.id } }
+      : event;
+
   let gapNoted = false;
   // Part of the output could not be logged. Said once in the log, so the gap is not silent there either.
   function noteGap() {
@@ -164,8 +182,9 @@ export function runProgram(
     try {
       const { events: found, readings } = splitAllowance(reader.read(line));
       saveAllowance(readings);
+      savePlanLimits(line);
       const events = cleanEvents(found, ctx);
-      for (const event of events) save(event);
+      for (const event of events) save(withTool(event));
       if (events.length < found.length) noteGap();
     } catch {
       noteGap(); // the error text may quote the output, so it is not logged
@@ -579,6 +598,7 @@ export function runBuilder(
   if (job.readOnly === true && adapter.proof?.startsApart !== true) {
     throw new Error("this tool cannot be held to only reading");
   }
+  const tool = adapter.id === "claude" ? undefined : adapter;
   let refusal: string | null = null;
   const onRefusal = (reason: string) => (refusal = questionProblem({ kind: "broken", reason }));
   const launch = () => adapter.launch(job);
@@ -588,7 +608,7 @@ export function runBuilder(
     const onStarted = (pid: number) =>
       saveBuilderProcess(db, opts.taskId, { ...markProgram(pid, from), app: thisApp() });
     const rules = { onStarted, onRefusal, hideAccount: adapter.hideAccount };
-    const run = runProgram(db, { ...opts, ...rules }, { launch, reader }, command, extras);
+    const run = runProgram(db, { ...opts, ...rules, tool }, { launch, reader }, command, extras);
     return {
       stop: run.stop,
       done: run.done.then((result) => ({ ...result, refusal, outputWhole: true })),
@@ -621,6 +641,7 @@ export function runBuilder(
           hideAccount: adapter.hideAccount,
           settings: proven,
           strictOutput: true,
+          tool,
           startsIn: startFolder(place, adapter.proof!),
           doFileWork: createFileTools(job.cwd, { readOnly: job.readOnly === true }),
         },

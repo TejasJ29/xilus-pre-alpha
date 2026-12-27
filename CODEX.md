@@ -33,6 +33,8 @@ then prefers it for screens, layout and style, and you can give a step to it you
   and chat about your project.
 - **You pay OpenAI yourself.** The work counts against your ChatGPT plan, or costs money with an API key. The allowance
   limits in this app only watch Claude, so they do not stop Codex. Your plan may not have every model in the list.
+- **See how much you used.** The menu **AI usage** in the sidebar shows the limits of your ChatGPT plan as Codex reports
+  them, after it has worked once, and the tokens of the last 24 hours. With an API key there are only the tokens.
 - **When Codex leads, reviews or chats it can only read.** It gets no tool that changes a file, and the app refuses the
   work if it tries.
 - **Switched off means off.** Nothing more is sent to Codex then. If it leads, the app waits until you switch it on again
