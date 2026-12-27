@@ -28,7 +28,8 @@ const githubHtml = ({ id, name, hint, isPrivate, isBusy }, isWaiting) =>
 const noteHtml = (text, look) =>
   `<p class="px-2 py-1 text-[11px] leading-snug ${look}">${escapeHtml(text)}</p>`;
 
-export function projectsHtml({ view, github, search, problem, isLooking, choosing }, fallbackName) {
+// Closed it is one line: the project new chats are about, and a sign if something is wrong.
+export function projectsHtml({ view, github, search, problem, isLooking, choosing, isOpen }, fallbackName) {
   if (view === null) {
     return `<div class="px-2 py-1.5 font-mono text-[12px] text-[#F4F4F5]">${escapeHtml(fallbackName)}</div>${problem ? noteHtml(problem, "text-[#FCA5A5]") : ""}`;
   }
@@ -41,19 +42,28 @@ export function projectsHtml({ view, github, search, problem, isLooking, choosin
   const note = githubNote(github);
   const isWaiting = view.downloading !== null;
   const nothing = search !== "" && local.length === 0 && others.length === 0;
-  return `<div class="mb-1.5 flex items-center justify-between">
-      <span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Projects</span>
-      <button type="button" data-action="projects-look" ${isLooking ? "disabled" : ""} class="rounded-[4px] px-1.5 py-0.5 text-[11px] text-[#A78BFA] hover:bg-[#111113] disabled:opacity-60 ${RING}">${isLooking ? "Looking..." : "Look again"}</button>
-    </div>
-    ${all >= SEARCH_FROM ? `<input id="project-search" type="search" value="${escapeHtml(search)}" placeholder="Search projects" aria-label="Search projects" class="mb-1.5 w-full rounded-[4px] border border-[#1F1F23] bg-[#0A0A0B] px-2 py-1 text-xs text-[#F4F4F5] placeholder-[#71717A] ${RING}" />` : ""}
-    <div id="project-list" class="max-h-[30vh] overflow-y-auto">
-      ${local.length > 0 ? `<ul aria-label="On this computer">${local.map((row) => localHtml(row, choosing !== null)).join("")}</ul>` : ""}
-      ${others.length > 0 ? `<h3 class="px-2 pt-2 pb-1 text-[10px] text-[#A1A1AA]">On GitHub, not on this computer</h3><ul aria-label="On GitHub">${others.map((row) => githubHtml(row, isWaiting)).join("")}</ul>` : ""}
-      ${note ? noteHtml(note, "text-[#A1A1AA]") : ""}
-      ${nothing ? noteHtml("No project has that name.", "text-[#A1A1AA]") : ""}
-    </div>
-    ${wrong ? `<div role="alert">${noteHtml(wrong, "text-[#FCA5A5]")}</div>` : ""}
-    ${notReady ? noteHtml(notReady, "text-[#FBBF24]") : ""}`;
+  const says = wrong ?? notReady;
+  const now = isWaiting ? "Downloading..." : (current?.name ?? "None chosen");
+  const title = `<button type="button" data-action="projects-toggle" aria-expanded="${isOpen}" aria-controls="projects-body" title="${escapeHtml(says ?? "")}" class="flex w-full shrink-0 items-center justify-between gap-2 rounded-[4px] py-1 text-left hover:text-[#F4F4F5] ${RING}">
+      <span class="shrink-0 font-pixel text-[9px] uppercase tracking-widest text-[#A1A1AA]">Projects</span>
+      <span class="flex min-w-0 items-center gap-1.5 text-[#A1A1AA]">${says && !isOpen ? '<i data-lucide="alert-triangle" class="h-3 w-3 shrink-0 text-[#FBBF24]"></i><span class="sr-only">Needs a look.</span>' : ""}<span class="truncate font-mono text-[11px]">${isOpen ? "" : escapeHtml(now)}</span><i data-lucide="${isOpen ? "chevron-down" : "chevron-right"}" class="h-3.5 w-3.5 shrink-0"></i></span>
+    </button>`;
+  if (!isOpen) return `${title}<div id="projects-body" hidden></div>`;
+  return `${title}
+    <div id="projects-body" class="flex min-h-0 flex-col">
+      <div class="mb-1 flex shrink-0 items-center gap-1.5">
+        ${all >= SEARCH_FROM ? `<input id="project-search" type="search" value="${escapeHtml(search)}" placeholder="Search projects" aria-label="Search projects" class="min-w-0 flex-1 rounded-[4px] border border-[#1F1F23] bg-[#0A0A0B] px-2 py-1 text-xs text-[#F4F4F5] placeholder-[#71717A] ${RING}" />` : ""}
+        <button type="button" data-action="projects-look" ${isLooking ? "disabled" : ""} class="ml-auto shrink-0 rounded-[4px] px-1.5 py-0.5 text-[11px] text-[#A78BFA] hover:bg-[#111113] disabled:opacity-60 ${RING}">${isLooking ? "Looking..." : "Look again"}</button>
+      </div>
+      ${wrong ? `<div role="alert" class="shrink-0">${noteHtml(wrong, "text-[#FCA5A5]")}</div>` : ""}
+      <div id="project-list" class="min-h-0 overflow-y-auto">
+        ${notReady ? noteHtml(notReady, "text-[#FBBF24]") : ""}
+        ${local.length > 0 ? `<ul aria-label="On this computer">${local.map((row) => localHtml(row, choosing !== null)).join("")}</ul>` : ""}
+        ${others.length > 0 ? `<h3 class="px-2 pt-2 pb-1 text-[10px] text-[#A1A1AA]">On GitHub, not on this computer</h3><ul aria-label="On GitHub">${others.map((row) => githubHtml(row, isWaiting)).join("")}</ul>` : ""}
+        ${note ? noteHtml(note, "text-[#A1A1AA]") : ""}
+        ${nothing ? noteHtml("No project has that name.", "text-[#A1A1AA]") : ""}
+      </div>
+    </div>`;
 }
 
 const LOOK_AGAIN_MS = 1500;
@@ -66,6 +76,7 @@ export function createProjectList({ api, redraw, onChosen }) {
     search: "",
     problem: null,
     isLooking: false,
+    isOpen: false, // only a press opens it, so that the chats have the room
     choosing: null, // the id of the one whose press is on its way
   };
   let timer;
@@ -132,6 +143,11 @@ export function createProjectList({ api, redraw, onChosen }) {
     look,
     html: (fallbackName) => projectsHtml(state, fallbackName),
     actions: {
+      "projects-toggle": () => {
+        state.isOpen = !state.isOpen;
+        if (!state.isOpen) state.search = "";
+        redraw();
+      },
       "projects-look": () => void look(),
       "project-choose": (el) => void choose(el.dataset.id),
       "project-download": (el) => void download(el.dataset.id),

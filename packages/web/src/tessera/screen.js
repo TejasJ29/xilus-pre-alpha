@@ -463,7 +463,7 @@ function drawSidebar() {
 
   mount.innerHTML = `
     <aside class="flex h-full w-full flex-col border-r border-[#1F1F23] bg-[#060607]">
-      <div class="flex h-12 items-center justify-between border-b border-[#1F1F23] px-3.5">
+      <div class="flex h-12 shrink-0 items-center justify-between border-b border-[#1F1F23] px-3.5">
         <button type="button" data-action="nav-home" class="flex items-center gap-2.5 rounded-[4px] py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
           ${renderTesseraLogo(18)}
           <span class="font-pixel text-[13px] tracking-wider text-[#F4F4F5]">TESSERA</span>
@@ -479,7 +479,7 @@ function drawSidebar() {
         </div>
       </div>
 
-      <div class="space-y-1 p-2.5">
+      <div class="shrink-0 space-y-1 p-2.5">
         <button type="button" data-action="nav-home" class="flex w-full items-center justify-between rounded-[5px] border px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${appState.screen === "home" ? "border-[#8B5CF6]/50 bg-[#8B5CF6]/12 text-[#F4F4F5]" : "border-transparent text-[#A1A1AA] hover:bg-[#111113] hover:text-[#F4F4F5]"}">
           <span class="flex items-center gap-2"><i data-lucide="plus" class="h-3.5 w-3.5 text-[#A78BFA]"></i>New chat</span>
           <span class="font-mono text-[10px] text-[#71717A]">Home</span>
@@ -493,11 +493,7 @@ function drawSidebar() {
         </button>
       </div>
 
-      <div class="px-3 pt-2 pb-1">
-        ${projects.html(appState.project.name)}
-      </div>
-
-      <div id="sidebar-list" class="flex-1 overflow-y-auto px-3 pt-4 pb-2">
+      <div id="sidebar-list" class="min-h-24 flex-1 overflow-y-auto px-3 pt-2 pb-2">
         <div class="mb-1.5 flex items-center justify-between">
           <span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Chats</span>
           <span class="font-mono text-[10px] text-[#52525B]">${appState.chats.length}</span>
@@ -511,7 +507,11 @@ function drawSidebar() {
         ${oldRuns.length > 0 ? `<div class="mt-4 mb-1.5 flex items-center justify-between"><span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Earlier runs</span><span class="font-mono text-[10px] text-[#52525B]">${oldRuns.length}</span></div><div class="space-y-1.5">${oldRunCards}</div>` : ""}
       </div>
 
-      <div class="border-t border-[#1F1F23] bg-[#080809] p-3">
+      <div class="flex max-h-[40vh] min-h-9 flex-col overflow-hidden border-t border-[#1F1F23] bg-[#080809] px-3 py-1.5">
+        ${projects.html(appState.project.name)}
+      </div>
+
+      <div class="shrink-0 border-t border-[#1F1F23] bg-[#080809] p-3">
         <div class="mb-1 flex items-center justify-between">
           <span class="font-pixel text-[9px] uppercase tracking-widest text-[#A1A1AA]">At work</span>
           <span class="font-mono text-[10px] text-[#A1A1AA]" title="${escapeHtml(agentsWhy())}">${slotsText(appState.agentsAtOnce)} agents</span>

@@ -54,9 +54,9 @@ step as a row. You can switch between them at the top right.
 
 ## Use it on your own project
 
-The app begins with a small test project in `sandbox/hello-repo`. The sidebar of Tessera lists the other Git projects it
-finds on your computer, in folders such as `~/Projects`, `~/code` and `~/Documents/GitHub`. Press one, and new chats work
-on it. A chat stays with the project it was begun in.
+The app begins with a small test project in `sandbox/hello-repo`. Press **Projects** in the sidebar of Tessera, below
+the chats, for the other Git projects it finds on your computer, in folders such as `~/Projects`, `~/code` and
+`~/Documents/GitHub`. Press one, and new chats work on it. A chat stays with the project it was begun in.
 
 It lists your GitHub projects too, with a **Download** button, if you have GitHub's own tool: install it from
 [cli.github.com](https://cli.github.com) and run `gh auth login` once.

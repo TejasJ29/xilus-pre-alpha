@@ -31,7 +31,16 @@ const github: GithubView = {
 };
 const html = (change: object = {}): string =>
   projectsHtml(
-    { view: view(), github, search: "", problem: null, isLooking: false, choosing: null, ...change },
+    {
+      view: view(),
+      github,
+      search: "",
+      problem: null,
+      isLooking: false,
+      choosing: null,
+      isOpen: true,
+      ...change,
+    },
     "project",
   ) as string;
 
@@ -65,7 +74,16 @@ describe("the list of projects", () => {
     const many = Array.from({ length: 8 }, (_, i) => repo(`r${i}`, `r${i}`));
     expect(html({ view: view({ repos: many }) })).toContain("project-search");
   });
+  test("closed, it is one line with the project in use, and a sign if that is not ready", () => {
+    const closed = html({ isOpen: false });
+    expect(closed).toMatch(/aria-expanded="false"[\s\S]*shop/);
+    expect(closed).not.toMatch(/project-list|project-choose|Needs a look/);
+    expect(html({ isOpen: false, view: view({ problem: "it has no check" }) })).toContain("Needs a look");
+    expect(html({ isOpen: false, view: view({ downloading: "me/one" }) })).toContain("Downloading...");
+  });
   test("shows names as text", () => {
+    const evil = view({ repos: [repo("b", "<img src=x>")] });
+    expect(html({ isOpen: false, view: evil })).not.toContain("<img");
     expect(html({ view: view({ repos: [repo("b", "<img src=x>")] }) })).not.toContain("<img");
   });
 });
