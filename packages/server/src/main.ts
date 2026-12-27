@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { createAttachments } from "../../core/src/storage/attachments.ts";
 import type { AgentAdapter } from "../../core/src/agents/adapter.ts";
 import { claudeAdapter } from "../../core/src/agents/claude-adapter.ts";
 import { createCodexAdapter } from "../../core/src/agents/codex-adapter.ts";
@@ -160,7 +161,8 @@ const runner = createTaskRunner(db, {
   agents,
   checks: { scratchDir, lead: {} }, // the Lead accepts finished tasks in place of the user
 });
-const chat = createChatRunner(db, { chatsDir: join(dataDir, "chat") });
+const attachments = createAttachments(join(dataDir, "attachments"));
+const chat = createChatRunner(db, { chatsDir: join(dataDir, "chat"), attachments });
 const planning: PlanningConfig = {
   projectDir,
   currentDir: () => projects.current().dir,
@@ -178,6 +180,7 @@ const startPlan = createPlanStarter(db, planning);
 const leadChat = createLeadChatRunner(db, {
   projectDir,
   projects,
+  attachments,
   scratchDir,
   startPlan,
   describePlan: (planId) => describePlan(db, planning, runner.reviewState, planId),
@@ -192,6 +195,7 @@ const app = buildServer({
   runner,
   chat,
   leadChat,
+  attachments,
   previews,
   connections,
   projects,

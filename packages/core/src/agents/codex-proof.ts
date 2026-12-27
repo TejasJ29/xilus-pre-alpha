@@ -303,12 +303,18 @@ export const permissionIn = (method: unknown) => wordOf(String(method).split("/"
 
 // The run itself: Codex shows the same limits again, in the very program that does the work, and gets the task
 // only after that. The runner does what it asks for, one thing after the other.
-export function builderTalk(service: Service, prompt: string, readOnly = false): Conversation {
+export function builderTalk(
+  service: Service,
+  prompt: string,
+  readOnly = false,
+  images: string[] = [],
+): Conversation {
   const names = new Set((readOnly ? READING_TOOLS : FILE_TOOLS).map(({ name }) => name));
   let thread = "";
   const start = (threadId: string): Reply => {
     thread = threadId;
-    const input = [{ type: "text", text: prompt, text_elements: [] }];
+    const pictures = images.map((path) => ({ type: "localImage", path }));
+    const input = [{ type: "text", text: prompt, text_elements: [] }, ...pictures];
     const turn = { id: TURN_ANSWER, method: "turn/start", params: { threadId, input } };
     return { send: [turn], givesTask: true };
   };

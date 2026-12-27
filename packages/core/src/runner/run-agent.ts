@@ -595,7 +595,8 @@ export function runBuilder(
   command: string,
   extras: RunExtras = {},
 ): AgentRun<BuilderResult> {
-  if (job.readOnly === true && adapter.proof?.startsApart !== true) {
+  const canOnlyRead = adapter.proof?.startsApart === true || adapter.proof?.provesReading === true;
+  if (job.readOnly === true && !canOnlyRead) {
     throw new Error("this tool cannot be held to only reading");
   }
   const tool = adapter.id === "claude" ? undefined : adapter;
@@ -615,7 +616,7 @@ export function runBuilder(
     };
   }
 
-  const place: ProofPlace = { cwd: job.cwd, ownDir: opts.ownDir, model: job.model };
+  const place: ProofPlace = { cwd: job.cwd, ownDir: opts.ownDir, model: job.model, readOnly: job.readOnly };
   const proof = createProof(adapter, adapter.proof, place, opts, command, extras);
 
   async function run(): Promise<BuilderResult> {

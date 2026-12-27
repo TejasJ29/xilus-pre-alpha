@@ -1,7 +1,7 @@
 // "Just chat": one AI to talk with. It has no tools, so nothing is built and no file is read. This turns
 // what the server sends into what the page shows, in plain words. No drawing and no requests here.
 import { inLocalTime } from "./allowance.ts";
-import type { ChatItem } from "./chat.ts";
+import type { ChatFile, ChatItem } from "./chat.ts";
 import { refusalText } from "./page-logic.ts";
 
 // GET /api/chats
@@ -9,6 +9,7 @@ export type TalkSummary = { id: string; title: string; createdAt: string };
 // GET /api/chats/:id
 export type TalkTurn = {
   text: string;
+  files?: ChatFile[];
   answer: string | null;
   state: "answering" | "ready" | "failed";
   reason: string | null;
@@ -18,7 +19,7 @@ export type Talk = { id: string; state: TalkTurn["state"]; turns: TalkTurn[] };
 
 // Said on the page all the time, so that nobody waits here for something to be built.
 export const TALK_LIMITS =
-  "You talk with one AI. Nothing is built here, and it cannot see your project or any file.";
+  "You talk with one AI. Nothing is built here, and it sees no files but the ones you attach.";
 
 const STOPPED = "You stopped this answer.";
 const CLOSED = "The app was closed before the answer was done.";
@@ -62,7 +63,9 @@ export function notSentText(reply: { status: number; error: string }): string {
 
 export function talkItems({ turns }: Talk): ChatItem[] {
   return turns.flatMap((turn, index): ChatItem[] => {
-    const items: ChatItem[] = [{ kind: "user", key: `${index}-user`, text: turn.text }];
+    const items: ChatItem[] = [
+      { kind: "user", key: `${index}-user`, text: turn.text, files: turn.files ?? [] },
+    ];
     if (turn.state === "answering") items.push({ kind: "answering", key: `${index}-answering` });
     if (turn.state === "ready") {
       items.push({ kind: "lead", key: `${index}-answer`, text: turn.answer ?? "", choices: [] });

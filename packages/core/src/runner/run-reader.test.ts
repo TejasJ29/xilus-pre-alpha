@@ -150,6 +150,19 @@ describe("a run of Codex that only reads", () => {
     expect(readFileSync(recordFile, "utf8")).not.toContain("the question");
   });
 
+  it("gets pictures with the question", async () => {
+    const picture = join(repo, "a.png");
+    await runReader(db, "lead", {
+      ...{ taskId: "t", agentId: "lead", prompt: "the question", cwd: repo, model: "opus" },
+      ...{ images: [picture], tools: ["Read"], timeoutMs: 30_000 },
+    }).done;
+    const { input } = theRun().heard.find(({ method }) => method === "turn/start")!.params!;
+    expect(input).toMatchObject([
+      { type: "text", text: "the question" },
+      { type: "localImage", path: picture },
+    ]);
+  });
+
   it("does not run once Codex is switched off", async () => {
     registry.setSwitch("codex", false);
     expect((await read()).init?.refusal).toMatch(/switched off/);
@@ -165,7 +178,8 @@ describe("a run of Codex that only reads", () => {
   });
 
   it("refuses a tool that cannot be held to it", () => {
-    const adapter = createOpencodeAdapter();
+    const { proof, ...rest } = createOpencodeAdapter();
+    const adapter = { ...rest, proof: { ...proof!, provesReading: false } };
     useThinkers(db, () => ({ adapter, model: "a/b", problem: () => null }));
     expect(() => read()).toThrow("cannot be held to only reading");
   });

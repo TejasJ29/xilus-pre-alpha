@@ -1,7 +1,9 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { createChatFixture, settled } from "../../core/src/chat/test-helpers.ts";
 import { readyRegistry } from "../../core/src/agents/test-helpers.ts";
+import { createAttachments } from "../../core/src/storage/attachments.ts";
 import { listPlans } from "../../core/src/storage/plans.ts";
 import type { RunActions } from "./run-routes.ts";
 import { buildServer } from "./server.ts";
@@ -29,6 +31,7 @@ let f: ReturnType<typeof createChatFixture>;
 let app: FastifyInstance;
 beforeEach(async () => {
   f = createChatFixture();
+  const attachments = createAttachments(join(f.dir, "attachments"));
   const agents = await readyRegistry();
   app = buildServer({
     db: f.db,
@@ -38,6 +41,7 @@ beforeEach(async () => {
     planning: { projectDir: "/unused", model: "opus", agents },
     runner: NO_RUNNER,
     chat: f.runner,
+    attachments,
   });
   await app.ready();
 });
@@ -174,4 +178,28 @@ describe("chat routes", () => {
     }
     expect(f.runner.list()).toEqual([]);
   });
+});
+
+test("a file is sent first, and then named in the message", async () => {
+  const data = Buffer.from("some words").toString("base64");
+  const upload = await post("/api/attachments", { name: "a.txt", data });
+  expect(upload.statusCode).toBe(201);
+  const file = upload.json<{ id: string }>();
+  expect(file).toMatchObject({ name: "a.txt", kind: "text", size: 10 });
+  const got = await app.inject({ method: "GET", url: `/api/attachments/${file.id}`, headers });
+  expect([got.body, got.headers["content-type"]]).toEqual(["some words", "application/octet-stream"]);
+
+  expect((await post("/api/attachments", { name: "a", data: "not base64!" })).statusCode).toBe(400);
+  const program = Buffer.from([0x4d, 0x5a, 0]).toString("base64");
+  expect((await post("/api/attachments", { name: "a.exe", data: program })).json().error).toMatch(/pictures/);
+  const { host } = headers;
+  const secret = await app.inject({ url: `/api/attachments/${file.id}`, headers: { host } });
+  expect(secret.statusCode).toBe(401);
+  expect((await app.inject({ url: "/api/attachments/..%2Fapp", headers })).statusCode).toBe(404);
+
+  expect((await post("/api/chats", { text: "look", files: [UNKNOWN] })).json().error).toMatch(/not there/);
+  expect((await post("/api/chats", { text: "look", files: Array(6).fill(file.id) })).statusCode).toBe(400);
+  const started = await post("/api/chats", { text: "look", files: [file.id] });
+  expect(started.statusCode).toBe(202);
+  expect(f.runner.get(started.json<{ chatId: string }>().chatId)!.turns[0]!.files).toEqual([file]);
 });

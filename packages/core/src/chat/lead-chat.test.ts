@@ -126,7 +126,7 @@ describe("a project chat", () => {
 
 describe("plan mode", () => {
   const planned = async (text = "a page please") =>
-    settledChat(idOf(runner.start(text, "web-dev", null, true)));
+    settledChat(idOf(runner.start(text, "web-dev", null, { planMode: true })));
 
   it("only writes the plan down, until the user says to use it", async () => {
     f.says(proposal("What you get: a blue page"));
@@ -148,7 +148,7 @@ describe("plan mode", () => {
     f.says(proposal("first"));
     const { id } = await planned();
     f.says(proposal("second"));
-    await settledChat(idOf(runner.send(id, "change it", true)));
+    await settledChat(idOf(runner.send(id, "change it", { planMode: true })));
     runner.requestPlan(id);
     expect(listPlans(f.db, 50).map(({ goal }) => goal)).toEqual(["second"]);
   });
@@ -158,7 +158,7 @@ describe("plan mode", () => {
     const { id } = await planned();
     runner.requestPlan(id);
     f.says({ ...question, fix: { step: null, note: "make it work" } });
-    const chat = await settledChat(idOf(runner.send(id, "it is broken", true)));
+    const chat = await settledChat(idOf(runner.send(id, "it is broken", { planMode: true })));
     expect(chat.turns[1]!.answer!.fix).toBeNull();
     f.says(proposal("now for real"));
     const after = await say(id, "build it");

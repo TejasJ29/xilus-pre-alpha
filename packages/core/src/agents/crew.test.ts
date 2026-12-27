@@ -87,7 +87,7 @@ describe("createCrew", () => {
   it("does not take who cannot do it, and saves nothing then", () => {
     const { crew } = setup();
     for (const member of [
-      { tool: "opencode", model: "maker/model" }, // builds, but cannot lead
+      { tool: "opencode", model: "no-maker" },
       { tool: "nobody", model: "opus" },
       { tool: "claude", model: "gpt-5.5" },
       { tool: "codex", model: "--bad" },

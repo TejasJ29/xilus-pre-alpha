@@ -2,7 +2,7 @@
 // and nothing else. When it knows enough it gives a proposal, and the app then has a plan made of it.
 // That only reads too: the plan waits for the user's Start like any other.
 import { randomUUID } from "node:crypto";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { leadFolder, type PlanModel } from "../plan/run-planning.ts";
 import { sandboxProblem } from "../review/run-review.ts";
 import { cleanTyped } from "../run/findings.ts";
@@ -12,6 +12,13 @@ import type { RunExtras } from "../runner/run-agent.ts";
 import { runReader, type ReaderResult } from "../runner/run-reader.ts";
 import { allowancePause } from "../storage/allowance.ts";
 import type { Projects } from "../run/projects.ts";
+import {
+  filesIn,
+  MAX_FILES_TOLD,
+  type AttachedFile,
+  type Attachments,
+  type HandedFile,
+} from "../storage/attachments.ts";
 import type { Database } from "../storage/db.ts";
 import { saveEvent, type NewEvent } from "../storage/events.ts";
 import { getPlan } from "../storage/plans.ts";
@@ -63,6 +70,7 @@ export type LeadTurnAnswer = {
 export type LeadTurn = {
   text: string;
   planMode: boolean; // the Lead only writes the plan; the app does nothing with it by itself
+  files: AttachedFile[];
   askedAt: string;
   answeredAt: string | null;
   state: TurnState;
@@ -93,10 +101,12 @@ export type PlanRequest = { ok: true; planId: string } | ChatRefusal;
 // What the server's plan starter answers (plan-routes.ts).
 export type PlanStart = { ok: true; planId: string } | { ok: false; error: string; pausedUntil?: string };
 
+export type MessageExtras = { planMode?: boolean; files?: AttachedFile[] };
+
 export type LeadChatRunner = {
   // `team` is checked already (plan-team.ts). It stays the same for the whole chat.
-  start: (text: string, template: string, team?: PlanTeam | null, planMode?: boolean) => ChatResult;
-  send: (chatId: string, text: string, planMode?: boolean) => ChatResult;
+  start: (text: string, template: string, team?: PlanTeam | null, extras?: MessageExtras) => ChatResult;
+  send: (chatId: string, text: string, extras?: MessageExtras) => ChatResult;
   stop: (chatId: string) => ChatResult;
   requestPlan: (chatId: string) => PlanRequest;
   get: (chatId: string) => LeadChat | null;
@@ -109,6 +119,7 @@ export type LeadChatConfig = {
   projectDir: string;
   // Which project the user has chosen, and where an earlier one is. Without it there is only projectDir.
   projects?: Pick<Projects, "current" | "find">;
+  attachments?: Attachments; // without it nothing can be attached
   scratchDir: string; // in the app's data folder: the copies of the project the Lead reads
   startPlan: (goal: string, template: string, team: PlanTeam | null, projectDir?: string) => PlanStart;
   describePlan: (planId: string) => unknown; // how far a plan is, for the Lead
@@ -118,6 +129,8 @@ export type LeadChatConfig = {
   timeoutMs?: number; // only tests shorten it
 };
 
+const NEEDS_GIT =
+  "files can only be attached when the project has a git history: the Lead gets them in a copy of it";
 const PROJECT_GONE = "the project of this chat is not on this computer any more";
 const notFound = { ok: false, kind: "not_found" } as const;
 const busy = (reason: string) => ({ ok: false, kind: "busy", reason }) as const;
@@ -150,6 +163,7 @@ function readChat(db: Database, chatId: string, answering: boolean): LeadChat | 
       turns.push({
         text: String(payload.text),
         planMode: payload.planMode === true,
+        files: filesIn(payload.files),
         askedAt: timestamp,
         answeredAt: null,
         state: "failed",
@@ -206,11 +220,11 @@ function failureOf(result: ReaderResult): string | null {
 
 // Who works for a chat.
 type Crew = Pick<LeadChat, "template" | "team" | "project">;
-type Message = { text: string; planMode: boolean };
+type Message = { text: string } & Required<MessageExtras>;
 type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createLeadChatRunner(db: Database, config: LeadChatConfig): LeadChatRunner {
-  const { projects, scratchDir, command, extras, model = LEAD_CHAT_MODEL } = config;
+  const { projects, scratchDir, attachments, command, extras, model = LEAD_CHAT_MODEL } = config;
   const { timeoutMs = CHAT_TIME_LIMIT_MS } = config;
   if (!isAbsolute(scratchDir)) throw new Error("scratchDir must be an absolute path");
   const running = new Map<string, Running>();
@@ -281,13 +295,13 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     askForPlan(chatId, answer.proposal.goal, crew);
   }
 
-  function answer(chatId: string, crew: Crew, { text, planMode }: Message, before: LeadTurn[]): void {
+  function answer(chatId: string, crew: Crew, { text, planMode, files }: Message, before: LeadTurn[]): void {
     const { template, team, project } = crew;
     const about = project === null ? {} : { project };
     const start = before.length === 0 ? { leadChatStart: true, template, team, ...about } : {};
     const mode = planMode ? { planMode } : {};
     const typed = cleanTyped(text, MAX_STORED_CHARS);
-    save(chatId, "user_prompt", { source: "dashboard", ...start, ...mode, text: typed });
+    save(chatId, "user_prompt", { source: "dashboard", ...start, ...mode, text: typed, files });
     const projectDir = folderOf(chatId, project);
     if (projectDir === null) return saveFailure(chatId, PROJECT_GONE);
     let folder: ReturnType<typeof leadFolder>;
@@ -297,7 +311,18 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       const why = clean(err instanceof Error ? err.message : String(err), 200);
       return saveFailure(chatId, `no copy of the project could be made: ${why}`);
     }
+    const all = [...before.flatMap((turn) => turn.files), ...files].slice(-MAX_FILES_TOLD);
+    // Without a copy the Lead reads the user's own folder, and nothing is ever put in there.
+    if (all.length > 0 && folder.cwd === projectDir) return saveFailure(chatId, NEEDS_GIT);
+    let handed: HandedFile[];
+    try {
+      handed = attachments?.handOver(all, folder.cwd) ?? [];
+    } catch {
+      folder.remove();
+      return saveFailure(chatId, "the attached files could not be copied for the Lead");
+    }
     const prompt = buildLeadChatPrompt({
+      files: handed,
       history: before.map((turn) => ({ user: turn.text, lead: turn.answer })),
       message: text,
       roles: listBuildRoles(template, team),
@@ -315,6 +340,7 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
         cwd: folder.cwd,
         model,
         tools: ["Read", "Grep", "Glob"], // read-only: no Bash, Edit or Write
+        images: handed.flatMap(({ kind, path }) => (kind === "image" ? [join(folder.cwd, path)] : [])),
         sandboxed: true, // keeps reads inside the copy and loads no settings files or MCP servers
         timeoutMs,
         // No resumeSessionId: see lead-chat-prompt.ts.
@@ -342,7 +368,12 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     running.set(chatId, { stop, done });
   }
 
-  function start(text: string, template: string, team: PlanTeam | null = null, planMode = false): ChatResult {
+  function start(
+    text: string,
+    template: string,
+    team: PlanTeam | null = null,
+    { planMode = false, files = [] }: MessageExtras = {},
+  ): ChatResult {
     const checked = checkText(text);
     if (listBuildRoles(template, team).length === 0) throw new Error("this template cannot create tasks");
     const refused = refusal();
@@ -350,18 +381,22 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     const chatId = randomUUID();
     const now = projects?.current();
     const project = now === undefined ? null : { id: now.id, name: now.name };
-    answer(chatId, { template, team, project }, { text: checked, planMode }, []);
+    answer(chatId, { template, team, project }, { text: checked, planMode, files }, []);
     return { ok: true, chatId };
   }
 
-  function send(chatId: string, text: string, planMode = false): ChatResult {
+  function send(
+    chatId: string,
+    text: string,
+    { planMode = false, files = [] }: MessageExtras = {},
+  ): ChatResult {
     const checked = checkText(text);
     const chat = readChat(db, chatId, false);
     if (chat === null) return notFound;
     if (running.has(chatId)) return busy("the chat is still answering");
     const refused = refusal();
     if (refused !== null) return refused;
-    answer(chatId, chat, { text: checked, planMode }, chat.turns);
+    answer(chatId, chat, { text: checked, planMode, files }, chat.turns);
     return { ok: true, chatId };
   }
 

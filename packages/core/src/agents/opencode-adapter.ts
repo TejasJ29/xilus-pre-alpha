@@ -41,23 +41,26 @@ function toolOutputPattern(): string {
 }
 
 // In OpenCode the last rule that fits wins, so the order matters.
-function permissionRules(): Record<string, string | Record<string, string>> {
+function permissionRules(readOnly = false): Record<string, string | Record<string, string>> {
   return {
     "*": "deny", // commands, web, other agents, skills, questions, MCP tools, and whatever comes later
     read: { "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow" },
     glob: "allow",
     grep: "allow",
-    edit: {
-      "*": "allow",
-      ".git": "deny",
-      ".git/*": "deny",
-      "*/.git": "deny",
-      "*/.git/*": "deny",
-      // The next run would take settings and programs from these.
-      ".opencode/*": "deny",
-      "opencode.json": "deny",
-      "opencode.jsonc": "deny",
-    },
+    // Also for write and apply_patch.
+    edit: readOnly
+      ? "deny"
+      : {
+          "*": "allow",
+          ".git": "deny",
+          ".git/*": "deny",
+          "*/.git": "deny",
+          "*/.git/*": "deny",
+          // The next run would take settings and programs from these.
+          ".opencode/*": "deny",
+          "opencode.json": "deny",
+          "opencode.jsonc": "deny",
+        },
     external_directory: { "*": "deny", [toolOutputPattern()]: "deny" },
   };
 }
@@ -70,8 +73,8 @@ function testProvider(model: string, baseURL: string): Json {
   return { [model.slice(0, slash)]: { npm: "@ai-sdk/openai-compatible", options: { baseURL }, models } };
 }
 
-function configFor(model: string, testServer?: string): Json {
-  const permission = permissionRules();
+function configFor(model: string, testServer?: string, readOnly = false): Json {
+  const permission = permissionRules(readOnly);
   return {
     model,
     small_model: model, // otherwise OpenCode picks another model for small work by itself
@@ -110,10 +113,10 @@ function plainSettings(ownDir: string): Record<string, string> {
   };
 }
 
-function settings({ ownDir, model }: ProofPlace, testServer?: string): Record<string, string> {
+function settings({ ownDir, model, readOnly }: ProofPlace, testServer?: string): Record<string, string> {
   return {
     ...plainSettings(ownDir),
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(configFor(model, testServer)),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(configFor(model, testServer, readOnly)),
   };
 }
 
@@ -161,10 +164,14 @@ const isEmpty = (value: unknown) =>
 
 // `opencode debug config`: the settings after everything was put together. They must be ours and
 // nothing more, whatever a setting means: a new kind of setting is refused as well.
-export function checkConfig(answer: string, { model }: Pick<ProofPlace, "model">, testServer?: string) {
+export function checkConfig(
+  answer: string,
+  { model, readOnly }: Pick<ProofPlace, "model" | "readOnly">,
+  testServer?: string,
+) {
   const found = parseObject(answer);
   if (found === null) return UNREADABLE;
-  const ours = configFor(model, testServer);
+  const ours = configFor(model, testServer, readOnly);
   // OpenCode adds an empty `options` to an agent.
   const plain = (key: string, value: unknown) => {
     if (key !== "agent" || !isObject(value) || Object.keys(value).length !== 1) return value;
@@ -189,8 +196,8 @@ type Rule = { permission: unknown; pattern: unknown; action: unknown };
 const sameRule = (a: Rule, b: Rule) =>
   a.permission === b.permission && a.pattern === b.pattern && a.action === b.action;
 
-function rulesInOrder(): Rule[] {
-  return Object.entries(permissionRules()).flatMap(([permission, value]) =>
+function rulesInOrder(readOnly?: boolean): Rule[] {
+  return Object.entries(permissionRules(readOnly)).flatMap(([permission, value]) =>
     typeof value === "string"
       ? [{ permission, pattern: "*", action: value }]
       : Object.entries(value).map(([pattern, action]) => ({ permission, pattern, action })),
@@ -198,7 +205,10 @@ function rulesInOrder(): Rule[] {
 }
 
 // `opencode debug agent <name>`: the tools it gives this agent and all its rules, OpenCode's own first.
-export function checkAgent(answer: string, { model }: Pick<ProofPlace, "model">): LimitsCheck {
+export function checkAgent(
+  answer: string,
+  { model, readOnly }: Pick<ProofPlace, "model" | "readOnly">,
+): LimitsCheck {
   const agent = parseObject(answer);
   if (agent === null || !isObject(agent.tools) || !Array.isArray(agent.permission)) return UNREADABLE;
   const usedModel = isObject(agent.model) ? `${agent.model.providerID}/${agent.model.modelID}` : "";
@@ -218,7 +228,7 @@ export function checkAgent(answer: string, { model }: Pick<ProofPlace, "model">)
     return broken(`the builder would have tools it must not have: ${names.join(", ")}`);
   }
   // Our first rule denies everything, so only what comes last counts, and that must be our rules.
-  const ours = rulesInOrder();
+  const ours = rulesInOrder(readOnly);
   const last = agent.permission.slice(-ours.length).map((rule) => (isObject(rule) ? rule : {}) as Rule);
   const isOurs = last.length === ours.length && ours.every((rule, i) => sameRule(rule, last.at(i)!));
   return isOurs ? { kind: "kept" } : broken("OpenCode has other rules for its tools than this app gave it");
@@ -226,6 +236,7 @@ export function checkAgent(answer: string, { model }: Pick<ProofPlace, "model">)
 
 const proofWith = (testServer?: string): LimitsProof => ({
   followsLinks: true,
+  provesReading: true, // its rules then deny every edit, and must be exactly ours
   // A part of OpenCode loads plugins (programs) from here, also when plugins and project settings are off.
   refuses: [".opencode", "opencode.json", "opencode.jsonc"],
   files,
@@ -284,6 +295,7 @@ export function createOpencodeAdapter({ model, testServer }: OpencodeOptions = {
     versionArgs: ["--version"],
     agents: [{ ...agent, model: model ?? "" }],
     modelPick,
+    canThink: true,
     // The prompt always goes on stdin: it can then never be read as an option, and has no length limit.
     // Without --title OpenCode asks the model for one, with the prompt.
     launch: ({ prompt, model: chosen }) => ({

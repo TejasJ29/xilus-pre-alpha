@@ -138,7 +138,7 @@ function cardHtml(tool, state) {
 }
 
 // The question for a job, wherever that job is chosen.
-function jobQuestionHtml(role, { view, asking, sending }) {
+export function jobQuestionHtml(role, { view, asking, sending }) {
   const tool = asking?.role === role ? view.tools.find(({ id }) => id === asking.id) : undefined;
   return tool ? questionHtml(tool, { ...asking, isSending: sending.has(role) }) : "";
 }
@@ -402,7 +402,8 @@ const LOOK_AGAIN_MS = 1000;
 
 // `redraw` draws the open page again; `onSwitched` is called when other parts of the screen may show
 // agents that have changed.
-export function createConnectors({ api, redraw, onSwitched }) {
+// `onDraw`: something changed, also while no page of it is open (for the menu at the message box).
+export function createConnectors({ api, redraw, onSwitched, onDraw = () => {} }) {
   const state = {
     view: null,
     loadProblem: api === null ? OLD_LINK_TEXT : null,
@@ -428,7 +429,7 @@ export function createConnectors({ api, redraw, onSwitched }) {
 
   // Another page may have switched something, or be looking just now: the end of a look is no event.
   async function refresh() {
-    if (!isOpen || api === null) return;
+    if (api === null) return;
     const reply = await api.get("/api/connections");
     // While nothing answers the page already says so; what it knew stays.
     if (reply.ok || state.view === null) take(reply);
@@ -443,7 +444,8 @@ export function createConnectors({ api, redraw, onSwitched }) {
 
   // Only when something changed: drawing closes an open list of models.
   function draw() {
-    const now = drawn();
+    onDraw();
+    const now = isOpen ? drawn() : shown;
     if (!isOpen || now === shown) return;
     shown = now;
     redraw();
@@ -486,24 +488,27 @@ export function createConnectors({ api, redraw, onSwitched }) {
     list?.closest('[role="group"]')?.scrollIntoView({ block: "nearest" });
   }
 
-  // `member` null: the same as the Lead.
+  // `member` null: the same as the Lead. True once it is done.
   async function choose(role, member) {
-    if (state.sending.has(role)) return;
+    if (state.sending.has(role)) return false;
     if (member === null) {
       state.asking = null;
-      return void send(role, role, "crew", { follow: true });
+      return send(role, role, "crew", { follow: true });
     }
     const model = toolOf(member.tool)?.leadModels.find(({ id }) => id === member.model);
-    if (model === undefined) return draw();
+    if (model === undefined) {
+      draw();
+      return false;
+    }
     state.problems.delete(role);
     if (!model.isAgreed) {
       state.asking = { id: member.tool, picked: member.model, role };
       draw();
       document.querySelector('[data-action="connector-agree"]')?.scrollIntoView({ block: "nearest" });
-      return;
+      return false;
     }
     state.asking = null;
-    await send(role, role, "crew", member);
+    return send(role, role, "crew", member);
   }
 
   async function copy(command) {
@@ -571,6 +576,8 @@ export function createConnectors({ api, redraw, onSwitched }) {
   };
 
   return {
+    state,
+    choose,
     actions,
     html() {
       shown = drawn();

@@ -2,8 +2,8 @@
 // The user chooses which AI does that (agents/crew.ts). Without a choice it is Claude, as each caller asks.
 //
 // Claude Code gets the read-only tools the caller names, and says after the run what it had. Another AI goes
-// the way of a builder (runBuilder): it proves its limits first, and the app itself does all its work with
-// files, here without the tools that change any.
+// the way of a builder (runBuilder): it proves its limits first, here that it cannot change a file. For Codex
+// the app itself does all the work with files.
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,7 +66,7 @@ export function runReader(
 function runOther(
   db: Database,
   { adapter, model, problem, extras }: Thinker,
-  { taskId, agentId, cwd, prompt, tools, timeoutMs, stopGraceMs }: RunAgentOptions,
+  { taskId, agentId, cwd, prompt, tools, images, timeoutMs, stopGraceMs }: RunAgentOptions,
 ): AgentRun<ReaderResult> {
   const reader = adapter.createReader();
   let said: string | null = null;
@@ -86,7 +86,7 @@ function runOther(
       ...{ taskId, agentId, cwd, timeoutMs, stopGraceMs, whyNotNow: problem },
       ownDir: join(tmpdir(), `control-room-${randomUUID()}`),
     },
-    { adapter, job: { prompt, cwd, model, readOnly: true }, reader: listening },
+    { adapter, job: { prompt, cwd, model, images, readOnly: true }, reader: listening },
     adapter.program,
     extras,
   );

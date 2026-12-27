@@ -8,6 +8,12 @@ import {
   ArrowUpRight,
   BarChart3,
   Activity,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Copy,
+  FileText,
+  Square,
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
@@ -59,11 +65,30 @@ import {
 } from "./allowance.ts";
 import { barHtml, continuePanel, goOnPanel, limitsHtml, lostBarHtml } from "./allowance-view.js";
 import { createApi, followEvents } from "./api.ts";
-import { chatItems, chatState, currentPlanId, isPlanMode, MAX_CHAT_TEXT, runsWithoutChat } from "./chat.ts";
+import {
+  chatItems,
+  chatState,
+  currentPlanId,
+  isPlanMode,
+  MAX_CHAT_TEXT,
+  withPending,
+  runsWithoutChat,
+} from "./chat.ts";
 import { createProjectList } from "./projects-view.js";
 import { createConnectors } from "./connectors-view.js";
-import { fitInput, planModeHtml, renderChatShell, updateChat, updateSend } from "./chat-view.js";
+import {
+  copyFrom,
+  fitInput,
+  followScroll,
+  goDown,
+  ONLY_FILES,
+  renderChatShell,
+  updateChat,
+  updateSend,
+} from "./chat-view.js";
+import { composerHtml, createComposer, drawPictures } from "./composer.js";
 import { createJustChat } from "./just-chat.js";
+import { joinDrafts } from "./just-chat.ts";
 import { notSecretBody } from "./not-secret.ts";
 import { notSecretPanel } from "./not-secret-panel.js";
 import { connectionNote, focusKey, notAskedText, refusalText, replyWarning } from "./page-logic.ts";
@@ -128,6 +153,12 @@ import "./tessera.css";
 
 const icons = {
   Activity,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Copy,
+  FileText,
+  Square,
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
@@ -197,6 +228,7 @@ const appState = {
   questions: new Map(), // id of a step or plan: the question to the Lead typed in its window and not sent
   chatProblem: null,
   isSendingChat: false,
+  pendingMessage: null, // on its way, and shown already
   preview: null, // the finished work, shown in place of the canvas (see preview-pane.js)
   layout: "both", // what a chat's workspace shows: "chat", "both" or "agents"
   selectedTaskId: null,
@@ -234,6 +266,7 @@ const projects = createProjectList({
 const connectors = createConnectors({
   api,
   redraw: () => showModals(),
+  onDraw: () => composer.drawModel(),
   onSwitched: () => {
     void loadAgents().then(() => {
       renderSidebar();
@@ -241,6 +274,26 @@ const connectors = createConnectors({
     });
   },
 });
+
+// Around the message box of the first page, of a chat with the Lead and of the plain chat.
+const composer = createComposer({
+  api,
+  connectors,
+  paint,
+  toast: showToast,
+  keyOf: () =>
+    appState.screen === "talk"
+      ? justChat.key()
+      : appState.screen === "home"
+        ? "home"
+        : (appState.activeChatId ?? "none"),
+  roleOf: () => (appState.screen === "talk" ? "chat" : "lead"),
+  onFiles() {
+    if (appState.screen === "home") updateHomeSend();
+    else if (document.getElementById("chat-input") !== null) updateSend(isChatLocked());
+  },
+});
+const isChatLocked = () => appState.screen === "work" && (appState.isSendingChat || appState.chat === null);
 
 const findRun = (id) => appState.runs.find((r) => r.id === id);
 const getActiveRun = () => findRun(appState.activeRunId);
@@ -253,8 +306,6 @@ const agentsWhy = () =>
 // Over all plans.
 const countActive = () =>
   appState.runs.flatMap((r) => r.tasks).filter((t) => t.kind === "task" && isActiveState(t.state)).length;
-const isToolReady = (tool) =>
-  appState.agents.some((agent) => agent.available && agent.id.split("-")[0] === tool.toLowerCase());
 
 // Open until the user closes it; the browser remembers it.
 const USAGE_OPEN = "tessera-usage-open";
@@ -304,6 +355,7 @@ function keepFocus(mountId, draw) {
 function paint() {
   applyStyles(document);
   createIcons({ icons });
+  if (api !== null) drawPictures(api);
 }
 
 function renderConnection() {
@@ -610,6 +662,15 @@ function renderHomeScreen() {
   keepFocus("screen-mount", drawHomeScreen);
 }
 
+const canSubmitGoal = () =>
+  (appState.promptText.trim() !== "" || composer.files().length > 0) && !composer.isUploading();
+function updateHomeSend() {
+  const button = document.getElementById("submit-goal-btn");
+  if (button !== null) button.disabled = !canSubmitGoal();
+}
+const homeBoxHtml = (tpl) =>
+  `<textarea id="goal-prompt" rows="2" maxlength="${MAX_CHAT_TEXT}" placeholder="${escapeHtml(tpl.placeholder)}" aria-label="What should the agents build?" class="block max-h-64 min-h-20 w-full resize-none bg-transparent px-4.5 pt-4 pb-2 text-[15px] leading-6 text-[#F4F4F5] placeholder-[#8A8A93] focus:outline-none">${escapeHtml(appState.promptText)}</textarea>`;
+
 function drawHomeScreen() {
   const mount = document.getElementById("screen-mount");
   const { team } = appState;
@@ -642,17 +703,6 @@ function drawHomeScreen() {
           <button type="button" data-action="open-team" class="shrink-0 rounded-[5px] border border-[#27272A] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#D4D4D8] hover:border-[#8B5CF6]/60 hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">Change</button>
         </div>`;
 
-  const agentButtons = ["Claude", "Codex", "OpenCode"]
-    .map((a) => {
-      const on = isToolReady(a);
-      return `
-      <span title="${on ? "Connected" : "Not connected"}" class="flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${on ? "border-[#2E2E35] bg-[#18181B] text-[#E4E4E7]" : "border-transparent bg-transparent text-[#52525B]"}">
-        <span class="h-1.5 w-1.5 ${on ? "bg-[#8B5CF6]" : "bg-[#3F3F46]"}"></span>${a}
-      </span>
-    `;
-    })
-    .join("");
-
   const startersHtml = tpl.starters
     .map(
       (s, idx) => `
@@ -664,7 +714,7 @@ function drawHomeScreen() {
     )
     .join("");
 
-  const canSubmit = appState.promptText.trim().length > 0;
+  const canSend = canSubmitGoal();
 
   mount.innerHTML = `
     <div class="relative flex h-full flex-col items-center justify-center overflow-y-auto px-8 py-10">
@@ -680,32 +730,14 @@ function drawHomeScreen() {
 
         <div class="mb-4">${teamHtml}</div>
 
-        <div class="rounded-[6px] border border-[#1F1F23] bg-[#111113] transition-colors focus-within:border-[#8B5CF6]/60">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#1F1F23] px-3.5 py-2">
-            <div class="flex items-center gap-2">
-              <i data-lucide="folder-git-2" class="h-3.5 w-3.5 text-[#71717A]"></i>
-              <span class="font-mono text-xs text-[#E4E4E7]">${escapeHtml(appState.project.name)}</span>
-            </div>
-            <span class="text-[11px] text-[#71717A]">${escapeHtml(tpl.shortDesc)}</span>
-          </div>
-
-          <textarea id="goal-prompt" rows="4" maxlength="${MAX_CHAT_TEXT}" placeholder="${escapeHtml(tpl.placeholder)}" aria-label="What should the agents build?" class="w-full resize-none bg-transparent px-4 py-3.5 text-sm leading-relaxed text-[#F4F4F5] placeholder-[#52525B] focus:outline-none">${escapeHtml(appState.promptText)}</textarea>
-
-          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[#1F1F23] px-3.5 py-2.5">
-            <div class="flex items-center gap-1.5">
-              <span class="mr-1 text-[11px] text-[#71717A]">Agents:</span>
-              ${agentButtons}
-            </div>
-            <div class="flex items-center gap-2.5">
-              ${planModeHtml(appState.isHomePlanMode, "home-plan-mode", "home-plan-mode")}
-              <span class="hidden font-mono text-[11px] text-[#52525B] sm:inline">⌘↵ to send</span>
-              <button id="submit-goal-btn" type="button" data-action="submit-goal" ${canSubmit ? "" : "disabled"} class="inline-flex items-center gap-1.5 rounded-[5px] bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#A78BFA] disabled:cursor-not-allowed disabled:bg-[#27272A] disabled:text-[#71717A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A78BFA]">
-                <span>Start chat</span>
-                <i data-lucide="corner-down-left" class="h-3.5 w-3.5"></i>
-              </button>
-            </div>
-          </div>
-        </div>
+        ${composerHtml({
+          box: homeBoxHtml(tpl),
+          plan: { isOn: appState.isHomePlanMode, action: "home-plan-mode" },
+          send: "submit-goal",
+          sendId: "submit-goal-btn",
+          canSend,
+        })}
+        <p class="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-[#8A8A93]"><i data-lucide="folder-git-2" class="h-3 w-3"></i>In <span class="font-mono text-[#D4D4D8]">${escapeHtml(appState.project.name)}</span><span aria-hidden="true">·</span>Enter sends, Shift+Enter makes a new line</p>
 
         ${appState.homeProblem ? `<p role="alert" class="mt-3 rounded-[5px] border border-[#EF4444]/30 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5]">${escapeHtml(appState.homeProblem)}</p>` : ""}
 
@@ -718,19 +750,19 @@ function drawHomeScreen() {
   `;
 
   const textarea = document.getElementById("goal-prompt");
-  if (textarea) {
-    textarea.addEventListener("input", (e) => {
-      appState.promptText = e.target.value;
-      const btn = document.getElementById("submit-goal-btn");
-      if (btn) btn.disabled = !appState.promptText.trim();
-    });
-    textarea.addEventListener("keydown", (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-        e.preventDefault();
-        submitGoal();
-      }
-    });
-  }
+  fitInput(textarea);
+  textarea.addEventListener("input", () => {
+    appState.promptText = textarea.value;
+    fitInput(textarea);
+    updateHomeSend();
+  });
+  textarea.addEventListener("keydown", (e) => {
+    // While a word is being composed (for example in Hindi or Japanese), Enter only accepts the word.
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    void submitGoal();
+  });
+  composer.attach();
 }
 
 // Over the cards, from the top of one to the top of the other, so it does not hide the line of the steps.
@@ -2091,15 +2123,16 @@ function chooseTeam() {
       appState.team = team;
       renderAll();
       // Someone who has said already what they want goes straight on to the chat.
-      if (appState.promptText.trim() !== "") return void submitGoal();
+      if (canSubmitGoal()) return void submitGoal();
       document.getElementById("goal-prompt")?.focus();
     },
   });
 }
 
 async function submitGoal() {
-  const text = appState.promptText.trim();
-  if (text === "" || appState.isSubmittingGoal || api === null) return;
+  if (!canSubmitGoal() || appState.isSubmittingGoal || api === null) return;
+  const text = appState.promptText.trim() || ONLY_FILES;
+  const files = [...composer.files()];
   if (appState.team === null) return chooseTeam();
   appState.isSubmittingGoal = true;
   appState.homeProblem = null;
@@ -2107,7 +2140,7 @@ async function submitGoal() {
   const { template, ...team } = teamResult(appState.team);
   const reply = await api.send("POST", "/api/lead-chats", {
     ...{ text, template, team },
-    planMode: appState.isHomePlanMode,
+    ...{ planMode: appState.isHomePlanMode, files: files.map(({ id }) => id) },
   });
   appState.isSubmittingGoal = false;
   if (!reply.ok) {
@@ -2115,6 +2148,7 @@ async function submitGoal() {
     return renderAll();
   }
   appState.promptText = "";
+  composer.take("home", files);
   appState.team = null;
   appState.isHomePlanMode = false;
   openChat(reply.data.chatId);
@@ -2123,6 +2157,7 @@ async function submitGoal() {
 // One AI to talk with. Nothing is built from it, so it has nothing to do with the plans.
 const justChat = createJustChat({
   api,
+  composer: () => composer,
   refresh,
   paint,
   toast: showToast,
@@ -2148,6 +2183,7 @@ async function chatRequest(work) {
   } finally {
     // Also after an error in here, or the chat would stay locked.
     appState.isSendingChat = false;
+    if (!reply?.ok) appState.pendingMessage = null;
     drawChat();
   }
   if (reply.ok) showWarning(reply);
@@ -2159,13 +2195,18 @@ async function chatRequest(work) {
     if (!isSeen) showToast(`That did not work: ${reply.error}`);
   }
   await refresh();
+  appState.pendingMessage = null;
   drawChat(reply.ok);
   return reply.ok;
 }
 
 const planModeNow = () => isPlanMode(appState.planModes.get(appState.activeChatId), appState.chat);
-const sendChat = (text) =>
-  chatRequest(() => api.send("POST", chatUrl("/messages"), { text, planMode: planModeNow() }));
+async function sendChat(text, files = []) {
+  if (appState.isSendingChat || appState.chat === null) return false;
+  appState.pendingMessage = { chatId: appState.activeChatId, text, files };
+  const body = { text, planMode: planModeNow(), files: files.map(({ id }) => id) };
+  return chatRequest(() => api.send("POST", chatUrl("/messages"), body));
+}
 
 // Works out the steps of the newest proposal. What was planned is settled then, so plan mode ends.
 async function usePlan() {
@@ -2175,20 +2216,28 @@ async function usePlan() {
   drawChat();
 }
 
-async function sendDraft() {
-  const id = appState.activeChatId;
+function setDraft(id, text) {
+  if (text === "") appState.drafts.delete(id);
+  else appState.drafts.set(id, text);
   const input = document.getElementById("chat-input");
-  const text = input.value.trim();
-  if (text === "" || appState.chat === null || appState.chat.state === "answering") return;
-  const isSent = await sendChat(text);
-  // Kept if it was not sent, and if the user went on writing meanwhile.
-  if (!isSent || (appState.drafts.get(id) ?? "").trim() !== text) return;
-  appState.drafts.delete(id);
-  const now = document.getElementById("chat-input");
-  if (now === null || appState.activeChatId !== id) return;
-  now.value = "";
-  fitInput(now);
-  updateSend(false);
+  if (input === null || appState.screen !== "work" || appState.activeChatId !== id) return;
+  input.value = text;
+  fitInput(input);
+  updateSend(isChatLocked());
+}
+
+// The box is empty at once. What could not be sent comes back, before anything written meanwhile.
+async function sendDraft() {
+  const { activeChatId: id, chat } = appState;
+  const text = document.getElementById("chat-input").value.trim();
+  const files = [...composer.files()];
+  if ((text === "" && files.length === 0) || composer.isUploading()) return;
+  if (isChatLocked() || chat.state === "answering") return;
+  setDraft(id, "");
+  composer.take(id, files);
+  if (await sendChat(text || ONLY_FILES, files)) return;
+  setDraft(id, joinDrafts(text, appState.drafts.get(id) ?? ""));
+  composer.giveBack(id, files);
 }
 
 async function approvePlan(planId, revision) {
@@ -2235,7 +2284,10 @@ function chatOp({ op, runId, taskId, revision }) {
     return void chatRequest(() => startPlan(runId, Number(revision)));
   }
   if (op === "retry-plan") return void usePlan();
-  if (op === "resend") return void sendChat(appState.chat.turns.at(-1).text);
+  if (op === "resend") {
+    const { text, files = [] } = appState.chat.turns.at(-1);
+    return void sendChat(text, files);
+  }
   if (op === "show-run") {
     appState.activeRunId = runId;
     appState.preview = null;
@@ -2249,7 +2301,13 @@ function chatOp({ op, runId, taskId, revision }) {
 function drawChat(toEnd = false) {
   if (appState.screen !== "work" || document.getElementById("chat-items") === null) return;
   const { chat, isSendingChat } = appState;
-  updateChat(chat === null ? [] : chatItems(chat, appState.runs), {
+  // Once the server knows the message, the chat has it itself.
+  const { pendingMessage } = appState;
+  const isHere = pendingMessage?.chatId === appState.activeChatId && chat?.state !== "answering";
+  const message = isHere ? { text: pendingMessage.text, files: pendingMessage.files } : null;
+  const turns = chat?.turns.length ?? 0;
+  const items = chat === null ? [] : chatItems(chat, appState.runs);
+  updateChat(withPending(items, turns, message), {
     toEnd,
     isAnswering: chat?.state === "answering",
     isSending: isSendingChat || chat === null,
@@ -2265,6 +2323,8 @@ function attachChat() {
   const id = appState.activeChatId;
   const input = document.getElementById("chat-input");
   fitInput(input);
+  followScroll();
+  composer.attach();
   input.addEventListener("input", () => {
     appState.drafts.set(id, input.value);
     fitInput(input);
@@ -2622,6 +2682,9 @@ const ACTIONS = new Map([
   ["select-run", (el) => openRun(el.dataset.id)],
   ["chat-choice", (el) => void sendChat(el.dataset.text)],
   ["chat-op", (el) => chatOp(el.dataset)],
+  ...composer.actions,
+  ["chat-down", () => goDown()],
+  ["chat-copy", (el) => void copyFrom(el)],
   ["chat-send", () => void sendDraft()],
   [
     "chat-plan-mode",

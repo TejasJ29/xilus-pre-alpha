@@ -13,6 +13,7 @@ export type Connection = "connected" | "reconnecting" | "rejected";
 
 export type Api = {
   get: (path: string) => Promise<Reply>;
+  bytes: (path: string) => Promise<ArrayBuffer | null>; // null: it could not be loaded
   // `timeoutMs`: for the few requests whose answer can take long.
   send: (method: "POST" | "PUT", path: string, body?: unknown, timeoutMs?: number) => Promise<Reply>;
 };
@@ -52,6 +53,15 @@ export function createApi(token: string): Api {
   }
   return {
     get: (path) => request("GET", path),
+    async bytes(path) {
+      try {
+        const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+        const res = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, signal });
+        return res.ok ? await res.arrayBuffer() : null;
+      } catch {
+        return null;
+      }
+    },
     send: (method, path, body = {}, timeoutMs) => request(method, path, body, timeoutMs),
   };
 }

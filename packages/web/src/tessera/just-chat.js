@@ -3,7 +3,8 @@
 // but there is no team, no plan and no canvas. The words are in just-chat.ts.
 //
 // `page` is what the screen lends it: the requests, and how to go to this screen and draw it.
-import { fitInput, renderChatShell, updateChat, updateSend } from "./chat-view.js";
+import { withPending } from "./chat.ts";
+import { fitInput, followScroll, ONLY_FILES, renderChatShell, updateChat, updateSend } from "./chat-view.js";
 import { escapeHtml } from "./design.js";
 import { joinDrafts, notSentText, TALK_LIMITS, talkItems } from "./just-chat.ts";
 import { BUTTON } from "./panel-parts.js";
@@ -35,23 +36,31 @@ const introHtml = () => `
   </div>`;
 
 export function createJustChat(page) {
-  const { api } = page;
+  const { api } = page; // and page.composer(): what is around the message box
   const drafts = new Map(); // chat id or NEW: what is typed there and not sent
   let chats = [];
   let openId = null; // null: a new chat
   let chat = null; // the open one with all its turns, once it is loaded
   let problem = null;
   let isSending = false;
+  let pending = null; // a message on its way: it shows at once
 
   const key = () => openId ?? NEW;
+  const isLocked = () => isSending || (openId !== null && chat === null);
+  // Not once the server has it, and not in another chat.
+  const pendingHere = () =>
+    pending?.at === key() && !isAnswering() ? { text: pending.text, files: pending.files } : null;
   const isAnswering = () => chat?.state === "answering";
 
   function draw(toEnd = false) {
     if (!page.isShown() || document.getElementById("talk") === null) return;
-    const items = chat === null ? [] : talkItems(chat);
-    document.getElementById("talk-intro").classList.toggle("hidden", openId !== null);
+    const turns = chat?.turns.length ?? 0;
+    const items = withPending(chat === null ? [] : talkItems(chat), turns, pendingHere());
+    const isEmpty = openId === null && pendingHere() === null;
+    document.getElementById("talk-intro").classList.toggle("hidden", !isEmpty);
     updateChat(items, {
       toEnd,
+      isFirst: pending !== null,
       isAnswering: isAnswering(),
       isSending: isSending || (openId !== null && chat === null),
       problem,
@@ -66,10 +75,12 @@ export function createJustChat(page) {
     const id = key();
     const input = document.getElementById("chat-input");
     fitInput(input);
+    followScroll();
+    page.composer().attach();
     input.addEventListener("input", () => {
       drafts.set(id, input.value);
       fitInput(input);
-      updateSend(isSending || (openId !== null && chat === null));
+      updateSend(isLocked());
     });
     input.addEventListener("keydown", (e) => {
       // While a word is being composed (for example in Hindi or Japanese), Enter only accepts the word.
@@ -90,7 +101,7 @@ export function createJustChat(page) {
             <p class="flex min-w-0 items-center gap-2 text-xs leading-relaxed text-[#A1A1AA]"><i data-lucide="message-square" class="h-3.5 w-3.5 shrink-0 text-[#71717A]"></i><span><strong class="font-medium text-[#F4F4F5]">Just chat.</strong> ${escapeHtml(TALK_LIMITS)}</span></p>
             ${openId === null ? "" : `<button type="button" data-action="talk-new" class="${BUTTON} shrink-0 ${FOCUS}">New chat</button>`}
           </div>
-          <div id="talk-intro" class="hidden shrink-0">${introHtml()}</div>
+          <div id="talk-intro" class="chat-in hidden shrink-0">${introHtml()}</div>
           ${renderChatShell(drafts.get(key()) ?? "", SHELL)}
         </section>`;
       attach();
@@ -124,9 +135,12 @@ export function createJustChat(page) {
       isSending = false;
     }
     const isSame = openId === id;
+    if (!reply.ok) pending = null;
     if (reply.ok && isSame && id === null) {
-      // It has begun: what is typed now belongs to it.
+      // It has begun: what is typed and attached now belongs to it.
       openId = reply.data.chatId;
+      if (pending !== null) pending.at = openId;
+      page.composer().move(NEW, openId);
       const typed = drafts.get(NEW);
       if (typed !== undefined) drafts.set(openId, typed);
       drafts.delete(NEW);
@@ -136,32 +150,44 @@ export function createJustChat(page) {
       if (!isSame || !page.isShown()) page.toast(notSentText(reply));
     }
     await page.refresh();
+    pending = null;
     if (page.isShown()) render();
     draw(reply.ok);
     return reply;
   }
 
-  const post = (text) =>
-    request(() =>
-      api.send("POST", openId === null ? "/api/chats" : `/api/chats/${openId}/messages`, { text }),
+  function post(text, files) {
+    pending = { at: key(), text, files };
+    const body = { text, files: files.map(({ id }) => id) };
+    return request(() =>
+      api.send("POST", openId === null ? "/api/chats" : `/api/chats/${openId}/messages`, body),
     );
+  }
 
-  async function send() {
+  function setDraft(at, text) {
+    if (text === "") drafts.delete(at);
+    else drafts.set(at, text);
     const input = document.getElementById("chat-input");
-    const text = input.value.trim();
-    if (text === "" || isAnswering() || (openId !== null && chat === null)) return;
-    const reply = await post(text);
-    if (!reply?.ok) return; // the text stays
-    // Kept if the user went on writing meanwhile.
-    const id = reply.data.chatId;
-    if ((drafts.get(id) ?? "").trim() !== text) return;
-    drafts.delete(id);
-    const now = document.getElementById("chat-input");
-    if (now === null || !page.isShown() || openId !== id) return;
-    now.value = "";
-    fitInput(now);
-    updateSend(false);
-    now.focus();
+    if (input === null || !page.isShown() || key() !== at) return;
+    input.value = text;
+    fitInput(input);
+    updateSend(isLocked());
+  }
+
+  // The box is empty at once. What could not be sent comes back, before anything written meanwhile.
+  async function send() {
+    const composer = page.composer();
+    const at = key();
+    const text = document.getElementById("chat-input").value.trim();
+    const files = [...composer.files()];
+    if (isLocked() || isAnswering()) return;
+    if ((text === "" && files.length === 0) || composer.isUploading()) return;
+    setDraft(at, "");
+    composer.take(at, files);
+    const reply = await post(text || ONLY_FILES, files);
+    if (reply?.ok) return;
+    setDraft(at, joinDrafts(text, drafts.get(at) ?? ""));
+    composer.giveBack(at, files);
   }
 
   function show(id) {
@@ -202,7 +228,11 @@ export function createJustChat(page) {
     render,
     show,
     openNew,
-    resend: () => void post(chat.turns.at(-1).text),
+    resend() {
+      const { text, files = [] } = chat.turns.at(-1);
+      void post(text, files);
+    },
+    key,
     list: () => chats,
     openId: () => openId,
     title: () => shortTitle(chats.find(({ id }) => id === openId)?.title ?? "New chat"),

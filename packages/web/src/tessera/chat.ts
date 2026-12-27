@@ -36,8 +36,11 @@ export type Proposal = {
 // What the Lead wants an agent to correct. `step`: its number in the plan, or null for the whole work.
 export type Fix = { planId: string; step: number | null; note: string };
 
+export type ChatFile = { id: string; name: string; kind: "image" | "text"; size: number };
+
 export type Turn = {
   text: string;
+  files?: ChatFile[];
   planMode?: boolean;
   askedAt: string;
   answeredAt: string | null;
@@ -75,7 +78,7 @@ export type PlanCard = {
 };
 
 export type ChatItem =
-  | { kind: "user"; key: string; text: string }
+  | { kind: "user"; key: string; text: string; files?: ChatFile[] }
   | { kind: "lead"; key: string; text: string; choices: string[] }
   | { kind: "answering"; key: string }
   | { kind: "problem"; key: string; text: string; buttons: ChatButton[] }
@@ -366,7 +369,9 @@ export function chatItems(chat: Chat, runs: Run[]): ChatItem[] {
   const proposals = chat.turns.flatMap((turn) => turn.answer?.proposal ?? []);
   return chat.turns.flatMap((turn, index): ChatItem[] => {
     const isLast = index === chat.turns.length - 1;
-    const items: ChatItem[] = [{ kind: "user", key: `${index}-user`, text: turn.text }];
+    const items: ChatItem[] = [
+      { kind: "user", key: `${index}-user`, text: turn.text, files: turn.files ?? [] },
+    ];
     if (turn.state === "answering") items.push({ kind: "answering", key: `${index}-answering` });
     if (turn.state === "failed") {
       items.push({
@@ -399,12 +404,23 @@ export function chatItems(chat: Chat, runs: Run[]): ChatItem[] {
   });
 }
 
+// A message that is on its way, shown at once in the place it will have.
+export type Pending = { text: string; files: ChatFile[] };
+export const withPending = (items: ChatItem[], turns: number, pending: Pending | null): ChatItem[] =>
+  pending === null
+    ? items
+    : [
+        ...items,
+        { kind: "user", key: `${turns}-user`, ...pending },
+        { kind: "answering", key: `${turns}-answering` },
+      ];
+
 // What a screen reader hears when something new is there: the newest answer or the newest state of the work.
 export function announcement(items: ChatItem[], speaker = "Lead"): string {
   const last = items.at(-1);
   switch (last?.kind) {
     case "lead":
-      return `${speaker}: ${last.text}`;
+      return `${speaker}: ${last.text.replace(/[*`#]+/g, "")}`; // without the marks
     case "problem":
       return `No answer: ${last.text}`;
     case "fix":

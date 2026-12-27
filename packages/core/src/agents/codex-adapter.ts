@@ -107,9 +107,9 @@ export function createCodexAdapter({ home, model, testServer }: CodexOptions): A
     signInFolder: { variable: "CODEX_HOME", path: home },
     modelPick: modelPickWith(settings),
     canThink: true,
-    launch: ({ prompt, model: chosen, readOnly }) => {
+    launch: ({ prompt, model: chosen, readOnly, images }) => {
       const service = { model: chosen, provider };
-      return { args: serverArgs(service), conversation: builderTalk(service, prompt, readOnly) };
+      return { args: serverArgs(service), conversation: builderTalk(service, prompt, readOnly, images) };
     },
     createReader: createCodexReader,
     planLimits: (line) => readCodexLimits(line),

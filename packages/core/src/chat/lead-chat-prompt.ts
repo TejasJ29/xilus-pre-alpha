@@ -4,7 +4,8 @@
 // All that is not our own text goes in as JSON lines, so none of it can fake a section of the prompt.
 import { jsonData } from "../prompt-data.ts";
 import { roleLine, type BuildRole } from "../templates/roles.ts";
-import { MAX_HISTORY_CHARS } from "./chat-prompt.ts";
+import type { HandedFile } from "../storage/attachments.ts";
+import { attached, MAX_HISTORY_CHARS } from "./chat-prompt.ts";
 
 export type LeadPromptInput = {
   history: { user: string; lead: unknown }[]; // oldest first; lead is null when that turn got no answer
@@ -12,6 +13,7 @@ export type LeadPromptInput = {
   roles: BuildRole[];
   autoAgents?: boolean; // the user lets the app add agents that suit the project
   planMode?: boolean; // the user wants a written plan first, and nothing made of it
+  files?: HandedFile[]; // what the user attached, as copies in the working folder
   plans: unknown[]; // how far this chat's plans are, oldest first
 };
 
@@ -47,8 +49,13 @@ The user wants to think it through with you first. In this mode you only plan. T
 - "fix" is always null. If something has to be corrected, say that plan mode must be switched off for it first.
 `;
 
+const NOT_FOR_AGENTS = `Only you can see these files: they are not in the project, and neither the planner nor the agents get them. So
+put into the goal what matters from them (words, colours, layout), and never tell an agent to use such a file. If
+the user wants a picture itself in the project, say that they have to put it into the project's folder themselves.
+`;
+
 export function buildLeadChatPrompt(input: LeadPromptInput): string {
-  const { history, message, roles, plans, autoAgents = false, planMode = false } = input;
+  const { history, message, roles, plans, autoAgents = false, planMode = false, files = [] } = input;
   const team = roles.map((role) => `- ${roleLine(role)}`).join("\n");
   return `You are the lead of a small team of software agents. You talk with the user about what the team should build in
 their project. The user may never have written code: use plain, friendly, short sentences and no technical words.
@@ -126,7 +133,7 @@ HISTORY_END
 MESSAGE_START
 ${jsonData(message)}
 MESSAGE_END
-
+${files.length === 0 ? "" : attached(files) + NOT_FOR_AGENTS}
 ## How to answer
 Reply with ONLY one JSON object, nothing before it and nothing after it. Exact shape:
 {"message":"...","choices":["..."],"proposal":null,"fix":null}

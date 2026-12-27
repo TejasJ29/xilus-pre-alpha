@@ -12,6 +12,8 @@ import { z } from "zod";
 import type { Database } from "../../core/src/storage/db.ts";
 import { listEvents, listLatestEvents } from "../../core/src/storage/events.ts";
 import { registerAgentRoutes, type ConnectionActions } from "./agent-routes.ts";
+import type { Attachments } from "../../core/src/storage/attachments.ts";
+import { registerAttachmentRoutes } from "./attachment-routes.ts";
 import { registerChatRoutes, type ChatActions } from "./chat-routes.ts";
 import { registerLeadChatRoutes, type LeadChatActions } from "./lead-chat-routes.ts";
 import { registerPlanRoutes, type PlanningConfig } from "./plan-routes.ts";
@@ -52,6 +54,7 @@ export type ServerOptions = {
   runner: RunActions; // main.ts keeps the rest, to stop builders on shutdown
   chat?: ChatActions; // without it there are no chat routes (tests of other things)
   leadChat?: LeadChatActions; // the same
+  attachments?: Attachments; // files for both
   previews?: PreviewActions; // the same
   connections?: ConnectionActions; // the same
   projects?: ProjectActions; // the same
@@ -304,8 +307,9 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   registerRunRoutes(app, runner, fail);
   registerUsageRoutes(app, db, planning, fail);
   if (options.projects) registerProjectRoutes(app, options.projects, fail);
-  if (options.chat) registerChatRoutes(app, options.chat, fail);
-  if (options.leadChat) registerLeadChatRoutes(app, options.leadChat, fail);
+  if (options.chat) registerChatRoutes(app, options.chat, options.attachments, fail);
+  if (options.leadChat) registerLeadChatRoutes(app, options.leadChat, options.attachments, fail);
+  if (options.attachments) registerAttachmentRoutes(app, options.attachments, fail);
   if (options.previews) registerPreviewRoutes(app, db, planning.finalView, options.previews, fail);
 
   const sendFile = async (request: FastifyRequest, reply: FastifyReply) => {

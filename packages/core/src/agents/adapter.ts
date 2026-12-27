@@ -83,14 +83,15 @@ export type BuilderJob = {
   prompt: string;
   cwd: string;
   model: string;
-  // For the Lead and the reviewer (runner/run-reader.ts): only tools that read. Only for a tool that gets its
-  // files from the app, which refuses the others whatever the adapter does.
+  // For the Lead, the reviewer and the chat (runner/run-reader.ts): only tools that read. Either the tool gets
+  // its files from the app, which refuses the others whatever the adapter does, or its proof shows it.
   readOnly?: boolean;
+  images?: string[]; // full paths of pictures that belong to the prompt
 };
 
 // What a proof works with. `ownDir` is a folder of the app, outside the worktree: empty before the first
 // question, and removed after the run.
-export type ProofPlace = { cwd: string; ownDir: string; model: string };
+export type ProofPlace = { cwd: string; ownDir: string; model: string; readOnly?: boolean };
 
 // For a tool whose limits come from its settings and whose output does not say what a run could do.
 // The adapter only describes this. The runner does it, every time, and never starts the tool when a
@@ -101,6 +102,8 @@ export type LimitsProof = {
   // The program gets no files of the project: it starts in an empty folder in ownDir, and asks the app for
   // each file (see Conversation). So nothing in the project can change what it does.
   startsApart?: boolean;
+  // With `readOnly` in the place, the questions also show that it cannot change a file.
+  provesReading?: boolean;
   // Names in the top folder of the worktree from which the tool takes settings or programs that nothing
   // can switch off. A worktree with one of them is refused. Upper and lower case count as the same.
   refuses: string[];

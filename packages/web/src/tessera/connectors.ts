@@ -159,7 +159,7 @@ function installGuide(tool: Tool, isWindows: boolean): Guide | null {
 
 // Codex works for one company, and only with a sign-in that belongs to this app. OpenCode has models of its
 // own, which work without one.
-const isCodex = ({ id }: Pick<Tool, "id">) => id === "codex";
+export const isCodex = ({ id }: Pick<Tool, "id">) => id === "codex";
 const jobOf = (tool: Tool) => (isCodex(tool) ? "screens, layout and style" : "documentation");
 
 function signInGuide(tool: Tool, isWindows: boolean) {

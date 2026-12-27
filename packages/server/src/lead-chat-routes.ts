@@ -8,6 +8,8 @@ import { holdsKey } from "../../core/src/runner/redact.ts";
 import { checkTeam } from "../../core/src/templates/plan-team.ts";
 import { buildRoleIds } from "../../core/src/templates/roles.ts";
 import { findTemplate } from "../../core/src/templates/templates.ts";
+import type { Attachments } from "../../core/src/storage/attachments.ts";
+import { FILE_GONE, filesField, findFiles } from "./attachment-routes.ts";
 import { PLAN_ID as UUID } from "./plan-routes.ts";
 
 // The largest valid text is 48 KiB if the client writes every character as a \uXXXX escape.
@@ -22,11 +24,11 @@ const text = z
 // `team` is checked by checkTeam, which gives a readable reason. Without it: the template's own team.
 const planMode = z.boolean().optional();
 const startBody = z.strictObject({
-  ...{ text, planMode },
+  ...{ text, planMode, files: filesField },
   template: z.string().max(50),
   team: z.unknown().optional(),
 });
-const messageBody = z.strictObject({ text, planMode });
+const messageBody = z.strictObject({ text, planMode, files: filesField });
 const emptyBody = z.strictObject({}).nullish(); // no body at all, or {}
 
 export type LeadChatActions = Omit<LeadChatRunner, "running" | "stopRunning">;
@@ -38,6 +40,7 @@ function isJson(contentType: string | undefined): boolean {
 export function registerLeadChatRoutes(
   app: FastifyInstance,
   chat: LeadChatActions,
+  attachments: Attachments | undefined,
   fail: (reply: FastifyReply, status: number) => FastifyReply,
 ): void {
   function refuse(reply: FastifyReply, result: Exclude<ChatResult, { ok: true }>) {
@@ -54,10 +57,13 @@ export function registerLeadChatRoutes(
     if (!body.success || findTemplate(body.data.template)?.kind !== "build") return fail(reply, 400);
     if (holdsKey(body.data.text)) return reply.code(400).send({ error: KEY_IN_TEXT });
     const { template, team, planMode } = body.data;
-    if (team === undefined) return answer(reply, chat.start(body.data.text, template, null, planMode));
+    const files = findFiles(attachments, body.data.files);
+    if (files === null) return reply.code(400).send({ error: FILE_GONE });
+    if (team === undefined)
+      return answer(reply, chat.start(body.data.text, template, null, { planMode, files }));
     const checked = checkTeam(template, buildRoleIds(template), team);
     if (!checked.ok) return reply.code(400).send({ error: checked.reason });
-    return answer(reply, chat.start(body.data.text, template, checked.team, planMode));
+    return answer(reply, chat.start(body.data.text, template, checked.team, { planMode, files }));
   });
 
   app.post("/api/lead-chats/:id/messages", { bodyLimit: MAX_BODY_BYTES }, async (request, reply) => {
@@ -67,7 +73,10 @@ export function registerLeadChatRoutes(
     const body = messageBody.safeParse(request.body);
     if (!body.success) return fail(reply, 400);
     if (holdsKey(body.data.text)) return reply.code(400).send({ error: KEY_IN_TEXT });
-    return answer(reply, chat.send(id, body.data.text, body.data.planMode));
+    const { planMode } = body.data;
+    const files = findFiles(attachments, body.data.files);
+    if (files === null) return reply.code(400).send({ error: FILE_GONE });
+    return answer(reply, chat.send(id, body.data.text, { planMode, files }));
   });
 
   app.post("/api/lead-chats/:id/stop", { bodyLimit: 1024 }, async (request, reply) => {

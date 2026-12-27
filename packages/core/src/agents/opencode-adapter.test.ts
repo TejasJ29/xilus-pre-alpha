@@ -385,6 +385,16 @@ describe("the checks of OpenCode's answers", () => {
     for (const text of ["null", "[]", "5", ""]) expect(checkConfig(text, { model }).kind).toBe("missing");
   });
 
+  it("denies every edit when it only reads, and takes the settings of a builder for that no more", () => {
+    const { settings } = adapter.proof!;
+    const given = (readOnly: boolean) =>
+      settings({ cwd: ".", ownDir: ".", model, readOnly }).OPENCODE_CONFIG_CONTENT!;
+    expect(JSON.parse(given(true)).permission).toMatchObject({ "*": "deny", edit: "deny", glob: "allow" });
+    expect(checkConfig(given(true), { model, readOnly: true })).toEqual({ kind: "kept" });
+    expect(checkConfig(given(false), { model, readOnly: true }).kind).toBe("broken");
+    expect(checkConfig(given(true), { model }).kind).toBe("broken");
+  });
+
   it("wants our rules at the very end", () => {
     const { settings } = adapter.proof!;
     const { permission } = JSON.parse(settings({ cwd: ".", ownDir: ".", model }).OPENCODE_CONFIG_CONTENT!);

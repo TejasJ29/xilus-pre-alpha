@@ -13,9 +13,9 @@ const items = (...turns: TalkTurn[]) => talkItems({ id: "c", state: "ready", tur
 describe("a chat that only talks", () => {
   test("texts and answers, in order", () => {
     expect(items(turn(), turn({ answer: null, state: "answering" }))).toEqual([
-      { kind: "user", key: "0-user", text: "hello" },
+      { kind: "user", key: "0-user", text: "hello", files: [] },
       { kind: "lead", key: "0-answer", text: "hi", choices: [] },
-      { kind: "user", key: "1-user", text: "hello" },
+      { kind: "user", key: "1-user", text: "hello", files: [] },
       { kind: "answering", key: "1-answering" },
     ]);
   });

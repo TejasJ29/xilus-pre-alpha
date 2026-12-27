@@ -43,6 +43,9 @@ export type RunOptions = {
   // Headless runs have nobody to answer a permission question, so a builder needs its file edits
   // accepted up front. This is the only mode the app may ask for; never one that skips checks.
   permissionMode?: "acceptEdits";
+  // Pictures to look at, as full paths in cwd. Claude Code opens them itself with Read, so this is for a tool
+  // that has to be given them (BuilderJob).
+  images?: string[];
 };
 
 // Session ids are UUIDs. Validating before use keeps a bad value from

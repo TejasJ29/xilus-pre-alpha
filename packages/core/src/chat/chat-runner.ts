@@ -2,7 +2,7 @@
 // makes plans or tasks. Each answer is a fresh run with no tools, in an empty folder of the app's
 // own, and is only shown if the run proves it really had no tools.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { OutputReader } from "../agents/adapter.ts";
 import { claudeLaunch, type RunOptions } from "../claude.ts";
@@ -14,6 +14,7 @@ import { runProgram, type RunExtras, type RunResult } from "../runner/run-agent.
 import { modelFor, otherThinker, runReader, type ReaderResult } from "../runner/run-reader.ts";
 import { chatTaskId, listChatEvents, listChatStarts } from "../storage/chats.ts";
 import { allowancePause } from "../storage/allowance.ts";
+import { filesIn, MAX_FILES_TOLD, type AttachedFile, type Attachments } from "../storage/attachments.ts";
 import type { Database } from "../storage/db.ts";
 import { saveEvent, type NewEvent } from "../storage/events.ts";
 import { buildChatPrompt, type PastTurn } from "./chat-prompt.ts";
@@ -34,6 +35,7 @@ export const CUT_OFF = "no answer was saved: the run was cut off";
 export type TurnState = "answering" | "ready" | "failed";
 export type Turn = {
   text: string;
+  files: AttachedFile[];
   answer: string | null;
   state: TurnState;
   reason: string | null; // only when failed
@@ -51,8 +53,8 @@ export type ChatRefusal =
 export type ChatResult = { ok: true; chatId: string } | ChatRefusal;
 
 export type ChatRunner = {
-  start: (text: string) => ChatResult;
-  send: (chatId: string, text: string) => ChatResult;
+  start: (text: string, files?: AttachedFile[]) => ChatResult;
+  send: (chatId: string, text: string, files?: AttachedFile[]) => ChatResult;
   stop: (chatId: string) => ChatResult;
   get: (chatId: string) => Chat | null;
   list: () => ChatSummary[];
@@ -64,6 +66,7 @@ export type ChatRunner = {
 
 export type ChatConfig = {
   chatsDir: string; // inside the app's data folder, never in the user's project
+  attachments?: Attachments; // without it nothing can be attached
   command?: string; // tests pass a fake program
   extras?: RunExtras;
   timeoutMs?: number; // only tests shorten it
@@ -72,10 +75,11 @@ export type ChatConfig = {
 const notFound = { ok: false, kind: "not_found" } as const;
 const busy = (reason: string) => ({ ok: false, kind: "busy", reason }) as const;
 
-// The run must itself report an empty tool list and no MCP servers. Unknown counts as not safe.
-function initProblem(init: InitInfo): string | null {
+// The run must itself report no other tools than it was given (none, or Read for attached files) and no MCP
+// servers. Unknown counts as not safe.
+function initProblem(init: InitInfo, allowed: string[]): string | null {
   if (init.tools === null) return "the run did not list its tools";
-  if (init.tools.length > 0) return "the run had tools";
+  if (init.tools.some((tool) => !allowed.includes(tool))) return "the run had tools";
   if (init.mcpServers === null) return "the run did not list its MCP servers";
   if (init.mcpServers > 0) return "the run loaded MCP servers";
   return null;
@@ -86,6 +90,7 @@ function initProblem(init: InitInfo): string | null {
 // `onProblem` is called once, as soon as the run shows that it is not what we asked for.
 function createChatReader(
   onProblem: (reason: string) => void,
+  allowed: string[],
 ): OutputReader & { problem: () => string | null } {
   const claude = createClaudeReader();
   let reported = false;
@@ -100,11 +105,14 @@ function createChatReader(
       const init = readInit(line);
       if (init !== null) {
         reported = true;
-        note(initProblem(init));
+        note(initProblem(init, allowed));
       }
       const events = claude.read(line);
       // Second proof: whatever the list said, a tool call means it had a tool.
-      if (events.some((event) => event.type === "tool_called")) note("the run used a tool");
+      const isOther = (tool: unknown) => typeof tool !== "string" || !allowed.includes(tool);
+      if (events.some(({ type, payload }) => type === "tool_called" && isOther(payload.tool))) {
+        note("the run used a tool");
+      }
       const proven = reported && found === null;
       return events.filter(
         (e) => e.type !== "agent_message" && !(e.type === "error" && e.payload.kind === "result" && !proven),
@@ -131,6 +139,7 @@ function readTurns(db: Database, chatId: string, answering: boolean): Turn[] {
     if (type === "user_prompt") {
       turns.push({
         text: String(payload.text),
+        files: filesIn(payload.files),
         answer: null,
         state: "failed",
         reason: CUT_OFF,
@@ -173,7 +182,7 @@ type ChatRun = { stop: () => void; done: Promise<ChatEnd> };
 type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
-  const { chatsDir, command, extras, timeoutMs = CHAT_TIME_LIMIT_MS } = config;
+  const { chatsDir, attachments, command, extras, timeoutMs = CHAT_TIME_LIMIT_MS } = config;
   if (!isAbsolute(chatsDir)) throw new Error("chatsDir must be an absolute path");
   const running = new Map<string, Running>();
   let closed = false;
@@ -203,9 +212,10 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
     /* eslint-enable security/detect-non-literal-fs-filename */
   }
 
-  // rmdir only removes an empty folder, so it can never delete anything of value.
-  function removeFolder(dir: string): void {
+  // rmdir only removes an empty folder, so it can never delete anything of value. `own`: our copies in it.
+  function removeFolder(dir: string, own?: string): void {
     try {
+      if (own !== undefined) rmSync(join(dir, own), { recursive: true, force: true });
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- a folder we just made
       rmdirSync(dir);
     } catch {
@@ -213,25 +223,33 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
     }
   }
 
-  function answer(chatId: string, text: string, history: PastTurn[], chatStart: boolean): void {
+  function answer(chatId: string, text: string, files: AttachedFile[], before: Turn[]): void {
+    const history: PastTurn[] = before.map((turn) => ({ user: turn.text, assistant: turn.answer }));
+    const chatStart = before.length === 0;
     const cwd = makeFolder();
     try {
       saveEvent(db, {
         type: "user_prompt",
         taskId: chatTaskId(chatId),
-        payload: { source: "dashboard", chatId, chatStart, text: clean(text, MAX_STORED_CHARS) },
+        payload: { source: "dashboard", chatId, chatStart, text: clean(text, MAX_STORED_CHARS), files },
       });
     } catch (err) {
       removeFolder(cwd);
       throw err;
     }
+    const all = [...before.flatMap((turn) => turn.files), ...files].slice(-MAX_FILES_TOLD);
+    const handed = attachments?.handOver(all, cwd) ?? [];
+    const own = handed[0]?.path.split("/")[0];
+    const images = handed.flatMap(({ kind, path }) => (kind === "image" ? [join(cwd, path)] : []));
+    const tools = handed.length === 0 ? [] : ["Read"];
 
     const options: RunOptions = {
-      prompt: buildChatPrompt(history, text),
+      prompt: buildChatPrompt(history, text, handed),
       cwd,
       model: CHAT_MODEL,
-      tools: [], // becomes --tools "": no built-in tools at all
-      sandboxed: true, // no settings files and no MCP servers
+      tools, // [] becomes --tools "": no built-in tools at all
+      images,
+      sandboxed: true, // no settings files and no MCP servers, and it reads only in its folder
       talkOnly: true, // no CLAUDE.md, and no second copy of the chat outside our log
       // No resumeSessionId: see chat-prompt.ts.
     };
@@ -255,7 +273,7 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
       };
     }
     function askClaude(): ChatRun {
-      const reader = createChatReader(stopRun);
+      const reader = createChatReader(stopRun, tools);
       const model = command === undefined ? modelFor(db, "chat", CHAT_MODEL) : CHAT_MODEL;
       const { stop, done } = runProgram(
         db,
@@ -282,29 +300,28 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
       .catch((err: unknown) => console.error(`could not save chat ${chatId}: ${clean(String(err), 200)}`))
       .finally(() => {
         running.delete(chatId);
-        removeFolder(cwd);
+        removeFolder(cwd, own);
       });
     running.set(chatId, { stop: stopRun, done });
   }
 
-  function start(text: string): ChatResult {
+  function start(text: string, files: AttachedFile[] = []): ChatResult {
     const checked = checkText(text);
     const refused = refusal();
     if (refused !== null) return refused;
     const chatId = randomUUID();
-    answer(chatId, checked, [], true);
+    answer(chatId, checked, files, []);
     return { ok: true, chatId };
   }
 
-  function send(chatId: string, text: string): ChatResult {
+  function send(chatId: string, text: string, files: AttachedFile[] = []): ChatResult {
     const checked = checkText(text);
     const turns = readTurns(db, chatId, false);
     if (turns.length === 0) return notFound;
     if (running.has(chatId)) return busy("the chat is still answering");
     const refused = refusal();
     if (refused !== null) return refused;
-    const history = turns.map((turn) => ({ user: turn.text, assistant: turn.answer }));
-    answer(chatId, checked, history, false);
+    answer(chatId, checked, files, turns);
     return { ok: true, chatId };
   }
 
