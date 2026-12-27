@@ -55,12 +55,14 @@ export type LeadTurnAnswer = {
   message: string;
   choices: string[];
   // planProblem: why no plan could be asked for. Then, and when the plan failed, it can be asked for again.
-  proposal: (LeadProposal & { planId: string | null; planProblem: string | null }) | null;
+  // isDraft: written in plan mode, and the user has not said yet to use it.
+  proposal: (LeadProposal & { planId: string | null; planProblem: string | null; isDraft: boolean }) | null;
   // Only offered: the user starts it, with the same requests as the buttons of that plan.
   fix: (LeadFix & { planId: string }) | null;
 };
 export type LeadTurn = {
   text: string;
+  planMode: boolean; // the Lead only writes the plan; the app does nothing with it by itself
   askedAt: string;
   answeredAt: string | null;
   state: TurnState;
@@ -93,8 +95,8 @@ export type PlanStart = { ok: true; planId: string } | { ok: false; error: strin
 
 export type LeadChatRunner = {
   // `team` is checked already (plan-team.ts). It stays the same for the whole chat.
-  start: (text: string, template: string, team?: PlanTeam | null) => ChatResult;
-  send: (chatId: string, text: string) => ChatResult;
+  start: (text: string, template: string, team?: PlanTeam | null, planMode?: boolean) => ChatResult;
+  send: (chatId: string, text: string, planMode?: boolean) => ChatResult;
   stop: (chatId: string) => ChatResult;
   requestPlan: (chatId: string) => PlanRequest;
   get: (chatId: string) => LeadChat | null;
@@ -147,6 +149,7 @@ function readChat(db: Database, chatId: string, answering: boolean): LeadChat | 
       }
       turns.push({
         text: String(payload.text),
+        planMode: payload.planMode === true,
         askedAt: timestamp,
         answeredAt: null,
         state: "failed",
@@ -159,7 +162,8 @@ function readChat(db: Database, chatId: string, answering: boolean): LeadChat | 
     if (payload.planRequest === true) {
       const proposal = newestProposal(turns);
       const { planId, problem } = payload;
-      if (proposal) Object.assign(proposal, { planId: textOrNull(planId), planProblem: textOrNull(problem) });
+      const outcome = { planId: textOrNull(planId), planProblem: textOrNull(problem), isDraft: false };
+      if (proposal) Object.assign(proposal, outcome);
       continue;
     }
     const turn = turns.at(-1);
@@ -170,7 +174,10 @@ function readChat(db: Database, chatId: string, answering: boolean): LeadChat | 
       const answer = {
         message,
         choices,
-        proposal: proposal && { ...proposal, planId: null, planProblem: NOT_ASKED },
+        proposal: proposal && {
+          ...proposal,
+          ...{ planId: null, planProblem: turn.planMode ? null : NOT_ASKED, isDraft: turn.planMode },
+        },
         fix,
       };
       Object.assign(turn, { state: "ready", reason: null, answer });
@@ -199,6 +206,7 @@ function failureOf(result: ReaderResult): string | null {
 
 // Who works for a chat.
 type Crew = Pick<LeadChat, "template" | "team" | "project">;
+type Message = { text: string; planMode: boolean };
 type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createLeadChatRunner(db: Database, config: LeadChatConfig): LeadChatRunner {
@@ -243,7 +251,12 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     return result;
   }
 
-  function saveAnswer(chatId: string, crew: Crew, result: ReaderResult, stopReason: string | null): void {
+  function saveAnswer(
+    chatId: string,
+    crew: Crew & { planMode: boolean },
+    result: ReaderResult,
+    stopReason: string | null,
+  ): void {
     if (stopReason !== null) return saveFailure(chatId, stopReason);
     // Like the planner: what the run was really started with decides, not what was asked for.
     const toolProblem = sandboxProblem(result.init);
@@ -258,19 +271,23 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     if (answer === null) return saveFailure(chatId, "the Lead gave an answer the app could not read");
     if (answer === "goal_holds_secret") return saveFailure(chatId, SECRET_IN_GOAL);
     const planId = planIdsOf(db, chatId).at(-1);
-    // Without a plan there is nothing to correct.
-    const fix = answer.fix === null || planId === undefined ? null : { ...answer.fix, planId };
+    // Without a plan there is nothing to correct, and in plan mode nothing is.
+    const fix =
+      answer.fix === null || planId === undefined || crew.planMode ? null : { ...answer.fix, planId };
     save(chatId, "agent_message", { text: answer.message, ...answer, fix }, "lead");
-    if (answer.proposal === null || closed) return;
+    // In plan mode it waits for the user: requestPlan.
+    if (answer.proposal === null || crew.planMode || closed) return;
     // Older plans that wait for Start stay until this one is ready (replaceOlderPlans).
     askForPlan(chatId, answer.proposal.goal, crew);
   }
 
-  function answer(chatId: string, crew: Crew, text: string, before: LeadTurn[]): void {
+  function answer(chatId: string, crew: Crew, { text, planMode }: Message, before: LeadTurn[]): void {
     const { template, team, project } = crew;
     const about = project === null ? {} : { project };
     const start = before.length === 0 ? { leadChatStart: true, template, team, ...about } : {};
-    save(chatId, "user_prompt", { source: "dashboard", ...start, text: cleanTyped(text, MAX_STORED_CHARS) });
+    const mode = planMode ? { planMode } : {};
+    const typed = cleanTyped(text, MAX_STORED_CHARS);
+    save(chatId, "user_prompt", { source: "dashboard", ...start, ...mode, text: typed });
     const projectDir = folderOf(chatId, project);
     if (projectDir === null) return saveFailure(chatId, PROJECT_GONE);
     let folder: ReturnType<typeof leadFolder>;
@@ -285,6 +302,7 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       message: text,
       roles: listBuildRoles(template, team),
       autoAgents: team?.autoAgents === true,
+      planMode,
       plans: planIdsOf(db, chatId).slice(-PLANS_TOLD).map(config.describePlan),
     });
     const run = runReader(
@@ -310,7 +328,7 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       .then((result) => {
         if (result.mayStillRun) console.error(`kept ${folder.cwd}: the Lead may still use it`);
         else folder.remove();
-        saveAnswer(chatId, crew, result, stopReason);
+        saveAnswer(chatId, { template, team, project, planMode }, result, stopReason);
       })
       // The turn then reads as cut off. Only a short line: never the answer, which may hold secrets.
       .catch((err: unknown) => console.error(`could not save chat ${chatId}: ${clean(String(err), 200)}`))
@@ -324,7 +342,7 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     running.set(chatId, { stop, done });
   }
 
-  function start(text: string, template: string, team: PlanTeam | null = null): ChatResult {
+  function start(text: string, template: string, team: PlanTeam | null = null, planMode = false): ChatResult {
     const checked = checkText(text);
     if (listBuildRoles(template, team).length === 0) throw new Error("this template cannot create tasks");
     const refused = refusal();
@@ -332,18 +350,18 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     const chatId = randomUUID();
     const now = projects?.current();
     const project = now === undefined ? null : { id: now.id, name: now.name };
-    answer(chatId, { template, team, project }, checked, []);
+    answer(chatId, { template, team, project }, { text: checked, planMode }, []);
     return { ok: true, chatId };
   }
 
-  function send(chatId: string, text: string): ChatResult {
+  function send(chatId: string, text: string, planMode = false): ChatResult {
     const checked = checkText(text);
     const chat = readChat(db, chatId, false);
     if (chat === null) return notFound;
     if (running.has(chatId)) return busy("the chat is still answering");
     const refused = refusal();
     if (refused !== null) return refused;
-    answer(chatId, chat, checked, chat.turns);
+    answer(chatId, chat, { text: checked, planMode }, chat.turns);
     return { ok: true, chatId };
   }
 

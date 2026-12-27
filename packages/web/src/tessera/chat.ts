@@ -26,13 +26,19 @@ export type ChatSummary = {
   planIds: string[]; // oldest first
 };
 
-export type Proposal = { summary: string[]; planId: string | null; planProblem: string | null };
+export type Proposal = {
+  summary: string[];
+  planId: string | null;
+  planProblem: string | null;
+  draft?: string | null; // plan mode: the written plan, while the user has not said to use it
+};
 
 // What the Lead wants an agent to correct. `step`: its number in the plan, or null for the whole work.
 export type Fix = { planId: string; step: number | null; note: string };
 
 export type Turn = {
   text: string;
+  planMode?: boolean;
   askedAt: string;
   answeredAt: string | null;
   state: "answering" | "ready" | "failed";
@@ -62,6 +68,7 @@ export type PlanCard = {
   tone: Tone;
   problem: string | null;
   summary: string[];
+  draft?: string; // shown in place of the summary
   newAgents: { name: string; description: string }[]; // created by the Lead for this work
   steps: Step[];
   buttons: ChatButton[];
@@ -248,9 +255,9 @@ function progress(run: Run): Progress {
 }
 
 // Never true while it is still worked out or not loaded yet.
-const hasFailed = ({ planId, planProblem }: Proposal, runs: Run[]) =>
+const hasFailed = ({ planId, planProblem, draft }: Proposal, runs: Run[]) =>
   planId === null
-    ? planProblem !== null
+    ? planProblem !== null || draft != null // one that is only written down replaces nothing
     : runs.some((run) => run.id === planId && run.plan.status === "failed");
 
 // Only the newest proposal can be changed or asked for again.
@@ -284,6 +291,11 @@ function planCard(proposal: Proposal, place: Place, run: Run | undefined): PlanC
 
   if (proposal.planId === null) {
     if (!isNewest) return replaced;
+    if (proposal.draft != null) {
+      const buttons = [button("retry-plan", "Use this plan", true), CHANGE];
+      const status = "Only written down. Nothing is made of it yet";
+      return { ...base, title: "The plan", draft: proposal.draft, status, tone: "waits", buttons };
+    }
     return proposal.planProblem === null
       ? { ...base, title, status: "Working out the steps", tone: "busy" }
       : failed(proposal.planProblem);
@@ -405,6 +417,10 @@ export function announcement(items: ChatItem[], speaker = "Lead"): string {
       return "";
   }
 }
+
+// Whether the next message is sent in plan mode: what the user pressed, or else what the last one was.
+export const isPlanMode = (pressed: boolean | undefined, chat: Pick<Chat, "turns"> | null): boolean =>
+  pressed ?? chat?.turns.at(-1)?.planMode ?? false;
 
 // The plan a chat is about: the newest, or an earlier one that is still going on when the newest failed.
 export function currentPlanId(planIds: string[], runs: Run[]): string | null {

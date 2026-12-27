@@ -11,6 +11,7 @@ export type LeadPromptInput = {
   message: string;
   roles: BuildRole[];
   autoAgents?: boolean; // the user lets the app add agents that suit the project
+  planMode?: boolean; // the user wants a written plan first, and nothing made of it
   plans: unknown[]; // how far this chat's plans are, oldest first
 };
 
@@ -31,8 +32,23 @@ const AUTO_AGENTS = `
 The user also asked for automatic agents: when the plan is made, up to 3 more are created that suit the project, and
 the user sees them before pressing Start. Do not ask who they should be, and do not make up their names.`;
 
+const PLAN_MODE = `
+## Plan mode is on
+The user wants to think it through with you first. In this mode you only plan. This goes before what is said above:
+- Look closely at the files of the project before you plan, so that the plan fits what is there.
+- Ask only what really changes the plan. As soon as you know enough, give a "proposal". The app shows its whole "goal"
+  to the user as the written plan, and makes nothing of it before the user presses "Use this plan".
+- So write "goal" for both the user and the planner: complete, in plain words, with short lines under these headings,
+  each on a line of its own: What you get, How it looks, How it works, What stays as it is, The order of the work.
+  Use "- " for lists and no other marks. Name what you chose yourself, and what is still uncertain.
+- When the user wants something changed, give the whole plan again with the change in it, and say in "message" what is
+  different. When the user only asks something, answer it, with null for "proposal".
+- If the user tells you to go on or to build it, say that the button "Use this plan" under the plan does that.
+- "fix" is always null. If something has to be corrected, say that plan mode must be switched off for it first.
+`;
+
 export function buildLeadChatPrompt(input: LeadPromptInput): string {
-  const { history, message, roles, plans, autoAgents = false } = input;
+  const { history, message, roles, plans, autoAgents = false, planMode = false } = input;
   const team = roles.map((role) => `- ${roleLine(role)}`).join("\n");
   return `You are the lead of a small team of software agents. You talk with the user about what the team should build in
 their project. The user may never have written code: use plain, friendly, short sentences and no technical words.
@@ -56,7 +72,7 @@ ${team}${autoAgents ? AUTO_AGENTS : ""}
   Start button. Nothing is built before the user presses Start.
 - Only the user can start, approve or add work to the project, with buttons in the app. Never say that you did it
   or will do it, and never say that work is done unless the state of the plans says so.
-
+${planMode ? PLAN_MODE : ""}
 ## The state of this chat's plans (one JSON object per line, oldest first)
 PLANS_START
 ${plans.map(jsonData).join("\n")}
@@ -93,6 +109,8 @@ PLANS_END
 - Unless the project already uses a framework or the user asks for one, a website is plain HTML, CSS and JavaScript
   that needs no server of its own, so the user can preview it.
 - summary: 1 to 6 short lines in plain words: what the user will get. Up to 200 characters each.
+- An earlier proposal with "isDraft": true was only written down, in plan mode. Nothing was made of it. If the user wants
+  it now, give it again as a proposal, with all that was agreed.
 
 ## The fix
 - note: what the agent must correct, up to 1500 characters: what is wrong, how to see it, and what should happen

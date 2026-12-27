@@ -20,8 +20,13 @@ const text = z
   .max(MAX_CHAT_TEXT)
   .refine((value) => !value.includes("\0"));
 // `team` is checked by checkTeam, which gives a readable reason. Without it: the template's own team.
-const startBody = z.strictObject({ text, template: z.string().max(50), team: z.unknown().optional() });
-const messageBody = z.strictObject({ text });
+const planMode = z.boolean().optional();
+const startBody = z.strictObject({
+  ...{ text, planMode },
+  template: z.string().max(50),
+  team: z.unknown().optional(),
+});
+const messageBody = z.strictObject({ text, planMode });
 const emptyBody = z.strictObject({}).nullish(); // no body at all, or {}
 
 export type LeadChatActions = Omit<LeadChatRunner, "running" | "stopRunning">;
@@ -48,11 +53,11 @@ export function registerLeadChatRoutes(
     const body = startBody.safeParse(request.body);
     if (!body.success || findTemplate(body.data.template)?.kind !== "build") return fail(reply, 400);
     if (holdsKey(body.data.text)) return reply.code(400).send({ error: KEY_IN_TEXT });
-    const { template, team } = body.data;
-    if (team === undefined) return answer(reply, chat.start(body.data.text, template));
+    const { template, team, planMode } = body.data;
+    if (team === undefined) return answer(reply, chat.start(body.data.text, template, null, planMode));
     const checked = checkTeam(template, buildRoleIds(template), team);
     if (!checked.ok) return reply.code(400).send({ error: checked.reason });
-    return answer(reply, chat.start(body.data.text, template, checked.team));
+    return answer(reply, chat.start(body.data.text, template, checked.team, planMode));
   });
 
   app.post("/api/lead-chats/:id/messages", { bodyLimit: MAX_BODY_BYTES }, async (request, reply) => {
@@ -62,7 +67,7 @@ export function registerLeadChatRoutes(
     const body = messageBody.safeParse(request.body);
     if (!body.success) return fail(reply, 400);
     if (holdsKey(body.data.text)) return reply.code(400).send({ error: KEY_IN_TEXT });
-    return answer(reply, chat.send(id, body.data.text));
+    return answer(reply, chat.send(id, body.data.text, body.data.planMode));
   });
 
   app.post("/api/lead-chats/:id/stop", { bodyLimit: 1024 }, async (request, reply) => {
@@ -87,11 +92,12 @@ export function registerLeadChatRoutes(
     if (!UUID.test(id)) return fail(reply, 404);
     const found = chat.get(id);
     if (found === null) return fail(reply, 404);
-    // Without the goal: it is written for the planner, and the plan shows it.
+    // Without the goal: it is written for the planner, and the plan shows it. In plan mode it is the plan.
     const turns = found.turns.map(({ answer, ...turn }) => {
       if (!answer?.proposal) return { ...turn, answer };
-      const { summary, planId, planProblem } = answer.proposal;
-      return { ...turn, answer: { ...answer, proposal: { summary, planId, planProblem } } };
+      const { summary, planId, planProblem, isDraft, goal } = answer.proposal;
+      const proposal = { summary, planId, planProblem, draft: isDraft ? goal : null };
+      return { ...turn, answer: { ...answer, proposal } };
     });
     return { ...found, turns };
   });

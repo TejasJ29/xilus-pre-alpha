@@ -65,7 +65,7 @@ function drawPlan(card, { isBusy, canvasRunId }) {
         <div class="mt-1 flex items-center gap-1.5 text-[11px] ${TONES[card.tone][1]}">${dot(card.tone)}<span>${escapeHtml(card.status)}</span></div>
       </header>
       <div class="space-y-3 px-3.5 py-3">
-        <ul class="space-y-1.5">${card.summary.map((line) => `<li class="flex gap-2 text-xs leading-relaxed text-[#D4D4D8]"><i data-lucide="check-circle-2" class="mt-[3px] h-3 w-3 shrink-0 text-[#A78BFA]"></i><span class="min-w-0 break-words">${escapeHtml(line)}</span></li>`).join("")}</ul>
+        ${card.draft ? `<div class="text-[13px] leading-relaxed break-words whitespace-pre-wrap text-[#E4E4E7]">${escapeHtml(card.draft)}</div>` : `<ul class="space-y-1.5">${card.summary.map((line) => `<li class="flex gap-2 text-xs leading-relaxed text-[#D4D4D8]"><i data-lucide="check-circle-2" class="mt-[3px] h-3 w-3 shrink-0 text-[#A78BFA]"></i><span class="min-w-0 break-words">${escapeHtml(line)}</span></li>`).join("")}</ul>`}
         ${card.newAgents.length > 0 ? `<div data-new-agents><h4 class="font-pixel text-[9px] tracking-widest text-[#71717A] uppercase">New agents for this project</h4><ul class="mt-1.5 space-y-1.5">${card.newAgents.map((a) => `<li class="min-w-0 text-xs leading-relaxed break-words text-[#A1A1AA]"><strong class="font-medium text-[#F4F4F5]">${escapeHtml(a.name)}</strong>: ${escapeHtml(a.description)}</li>`).join("")}</ul></div>` : ""}
         ${card.steps.length > 0 ? `<div><h4 class="font-pixel text-[9px] tracking-widest text-[#71717A] uppercase">Steps</h4><ol class="divide-y divide-[#1F1F23]">${card.steps.map((step, index) => drawStep(step, index, card, isBusy)).join("")}</ol></div>` : ""}
         ${card.problem ? drawProblem(card.problem) : ""}
@@ -120,6 +120,26 @@ function drawItem(item, options) {
   }
 }
 
+// The switch at both message boxes. `id`: to find it again, because the box is not drawn anew.
+const PLAN_LOOK = {
+  true: "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#DDD6FE]",
+  false: "border-[#27272A] text-[#A1A1AA]",
+};
+const planLook = (isOn) =>
+  `inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] font-medium hover:border-[#8B5CF6]/60 hover:text-[#F4F4F5] ${PLAN_LOOK[isOn]} ${FOCUS}`;
+export const PLAN_MODE_HINT = "The Lead only writes the plan. Nothing is made until you press Use this plan.";
+export const planModeHtml = (isOn, action, id) =>
+  `<button id="${id}" type="button" data-action="${action}" aria-pressed="${isOn}" title="${PLAN_MODE_HINT}" class="${planLook(isOn)}"><i data-lucide="list-checks" class="h-3 w-3"></i>Plan mode</button>`;
+
+const KEYS_HINT = "Enter sends. Shift+Enter makes a new line.";
+export function updatePlanMode(isOn) {
+  const button = document.getElementById("chat-plan-mode");
+  if (button === null || button.getAttribute("aria-pressed") === String(isOn)) return;
+  button.setAttribute("aria-pressed", String(isOn));
+  button.className = planLook(isOn);
+  document.getElementById("chat-hint").textContent = isOn ? PLAN_MODE_HINT : KEYS_HINT;
+}
+
 // The empty chat pane: a list that is filled by updateChat, and the message box.
 const LEAD_SHELL = {
   label: "Chat with the Lead",
@@ -127,8 +147,10 @@ const LEAD_SHELL = {
   placeholder: "Write to the Lead...",
   send: "chat-send", // the actions of its two buttons
   stop: "chat-stop",
+  hasPlanMode: true,
 };
-export function renderChatShell(draft, { label, box, placeholder, send, stop } = LEAD_SHELL) {
+export function renderChatShell(draft, shell = LEAD_SHELL) {
+  const { label, box, placeholder, send, stop, hasPlanMode = false } = shell;
   return `
     <div id="chat-log" role="log" aria-live="off" aria-label="${label}" tabindex="0" class="min-h-0 flex-1 overflow-y-auto ${FOCUS}">
       <div id="chat-items" class="mx-auto w-full max-w-[720px] space-y-5 px-4 py-5"></div>
@@ -142,7 +164,10 @@ export function renderChatShell(draft, { label, box, placeholder, send, stop } =
           <button id="chat-send" type="button" data-action="${send}" class="${MAIN_BUTTON} h-8 shrink-0">Send</button>
           <button id="chat-stop" type="button" data-action="${stop}" class="${BUTTON} hidden h-8 shrink-0">Stop</button>
         </div>
-        <p class="mt-1.5 text-[11px] text-[#71717A]">Enter sends. Shift+Enter makes a new line.</p>
+        <div class="mt-1.5 flex items-center gap-2.5">
+          ${hasPlanMode ? planModeHtml(false, "chat-plan-mode", "chat-plan-mode") : ""}
+          <p id="chat-hint" class="text-[11px] text-[#8A8A93]">${KEYS_HINT}</p>
+        </div>
       </div>
     </div>`;
 }
@@ -195,6 +220,7 @@ export function updateChat(items, options) {
   document.getElementById("chat-send").classList.toggle("hidden", options.isAnswering);
   document.getElementById("chat-stop").classList.toggle("hidden", !options.isAnswering);
   updateSend(options.isSending);
+  updatePlanMode(options.planMode ?? false);
   const problem = document.getElementById("chat-problem");
   if (problem.textContent !== (options.problem ?? "")) problem.textContent = options.problem ?? "";
   problem.classList.toggle("hidden", !options.problem);

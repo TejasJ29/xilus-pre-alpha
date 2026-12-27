@@ -73,6 +73,30 @@ async function startChat(text = "a page"): Promise<string> {
 }
 
 describe("lead chat routes", () => {
+  test("in plan mode the page gets the whole written plan, and asks for the steps itself", async () => {
+    f.says(proposal("What you get: a blue page"));
+    const start = { text: "a page", template: "web-dev" };
+    expect((await post("/api/lead-chats", { ...start, planMode: "yes" })).statusCode).toBe(400);
+    const { chatId } = (await post("/api/lead-chats", { ...start, planMode: true })).json<{
+      chatId: string;
+    }>();
+    await idle();
+    const drafts = async () =>
+      (await get(`/api/lead-chats/${chatId}`))
+        .json<{ turns: { answer: { proposal: { draft: string | null } } }[] }>()
+        .turns.map(({ answer }) => answer.proposal.draft);
+    expect(await drafts()).toEqual(["What you get: a blue page"]);
+    expect(listPlans(f.db, 50)).toEqual([]);
+    expect((await post(`/api/lead-chats/${chatId}/plan`)).statusCode).toBe(202);
+    expect(listPlans(f.db, 50)).toHaveLength(1);
+    expect(await drafts()).toEqual([null]);
+    const next = await post(`/api/lead-chats/${chatId}/messages`, { text: "bigger", planMode: true });
+    expect(next.statusCode).toBe(202);
+    await idle();
+    expect(await drafts()).toEqual([null, "What you get: a blue page"]);
+    endPlanning();
+  });
+
   test("the user's team is checked, and goes with the chat into its plan", async () => {
     const writer = { name: "Text writer", description: "Writes friendly texts." };
     const team = { removedRoles: ["backend"], addedRoles: [writer] };
@@ -109,7 +133,12 @@ describe("lead chat routes", () => {
     const planId = listPlans(f.db, 5)[0]!.id;
     const { turns } = (await get(`/api/lead-chats/${id}`)).json();
     // Exactly these fields: the goal written for the planner is not among them.
-    expect(turns[1].answer.proposal).toEqual({ summary: ["A blue page"], planId, planProblem: null });
+    expect(turns[1].answer.proposal).toEqual({
+      summary: ["A blue page"],
+      planId,
+      planProblem: null,
+      draft: null,
+    });
     expect((await get("/api/lead-chats")).json()).toMatchObject([{ id, title: "a page", planIds: [planId] }]);
     expect((await post(`/api/lead-chats/${id}/plan`)).statusCode).toBe(409);
   });

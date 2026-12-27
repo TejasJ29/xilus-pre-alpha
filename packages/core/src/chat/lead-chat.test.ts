@@ -124,6 +124,50 @@ describe("a project chat", () => {
   });
 });
 
+describe("plan mode", () => {
+  const planned = async (text = "a page please") =>
+    settledChat(idOf(runner.start(text, "web-dev", null, true)));
+
+  it("only writes the plan down, until the user says to use it", async () => {
+    f.says(proposal("What you get: a blue page"));
+    const { id, turns } = await planned();
+    expect(turns).toMatchObject([
+      { planMode: true, answer: { proposal: { isDraft: true, planId: null, planProblem: null } } },
+    ]);
+    expect(listPlans(f.db, 50)).toEqual([]);
+    expect(f.runs()[0]!.prompt).toContain("## Plan mode is on");
+
+    const asked = runner.requestPlan(id);
+    expect(asked).toMatchObject({ ok: true });
+    expect(listPlans(f.db, 50)).toMatchObject([{ goal: "What you get: a blue page", status: "planning" }]);
+    expect(runner.get(id)!.turns[0]!.answer!.proposal).toMatchObject({ isDraft: false });
+    expect(runner.requestPlan(id)).toMatchObject({ ok: false, reason: "there is already a plan for this" });
+  });
+
+  it("uses the newest version that was written", async () => {
+    f.says(proposal("first"));
+    const { id } = await planned();
+    f.says(proposal("second"));
+    await settledChat(idOf(runner.send(id, "change it", true)));
+    runner.requestPlan(id);
+    expect(listPlans(f.db, 50).map(({ goal }) => goal)).toEqual(["second"]);
+  });
+
+  it("offers no fix, and is off again when a message is sent without it", async () => {
+    f.says(proposal());
+    const { id } = await planned();
+    runner.requestPlan(id);
+    f.says({ ...question, fix: { step: null, note: "make it work" } });
+    const chat = await settledChat(idOf(runner.send(id, "it is broken", true)));
+    expect(chat.turns[1]!.answer!.fix).toBeNull();
+    f.says(proposal("now for real"));
+    const after = await say(id, "build it");
+    expect(after.turns[2]).toMatchObject({ planMode: false, answer: { proposal: { isDraft: false } } });
+    expect(f.runs().at(-1)!.prompt).not.toContain("## Plan mode is on");
+    expect(listPlans(f.db, 50)).toHaveLength(2);
+  });
+});
+
 describe("a proposal", () => {
   it("has a plan made at once, which still waits for the user", async () => {
     f.says(proposal());

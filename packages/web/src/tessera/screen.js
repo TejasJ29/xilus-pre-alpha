@@ -23,6 +23,7 @@ import {
   GitBranch,
   Globe,
   Layers,
+  ListChecks,
   Loader2,
   Maximize2,
   MessageSquare,
@@ -58,10 +59,10 @@ import {
 } from "./allowance.ts";
 import { barHtml, continuePanel, goOnPanel, limitsHtml, lostBarHtml } from "./allowance-view.js";
 import { createApi, followEvents } from "./api.ts";
-import { chatItems, chatState, currentPlanId, MAX_CHAT_TEXT, runsWithoutChat } from "./chat.ts";
+import { chatItems, chatState, currentPlanId, isPlanMode, MAX_CHAT_TEXT, runsWithoutChat } from "./chat.ts";
 import { createProjectList } from "./projects-view.js";
 import { createConnectors } from "./connectors-view.js";
-import { fitInput, renderChatShell, updateChat, updateSend } from "./chat-view.js";
+import { fitInput, planModeHtml, renderChatShell, updateChat, updateSend } from "./chat-view.js";
 import { createJustChat } from "./just-chat.js";
 import { notSecretBody } from "./not-secret.ts";
 import { notSecretPanel } from "./not-secret-panel.js";
@@ -143,6 +144,7 @@ const icons = {
   GitBranch,
   Globe,
   Layers,
+  ListChecks,
   Loader2,
   Maximize2,
   MessageSquare,
@@ -189,6 +191,8 @@ const appState = {
   chat: null, // the open one with all its turns, once it is loaded
   activeChatId: null,
   drafts: new Map(), // chat id: what is typed there and not sent
+  planModes: new Map(), // chat id: plan mode as the user pressed it
+  isHomePlanMode: false, // the same for the next chat
   planDrafts: new Map(), // plan id: the steps as the user is changing them, until they are saved
   questions: new Map(), // id of a step or plan: the question to the Lead typed in its window and not sent
   chatProblem: null,
@@ -693,6 +697,7 @@ function drawHomeScreen() {
               ${agentButtons}
             </div>
             <div class="flex items-center gap-2.5">
+              ${planModeHtml(appState.isHomePlanMode, "home-plan-mode", "home-plan-mode")}
               <span class="hidden font-mono text-[11px] text-[#52525B] sm:inline">⌘↵ to send</span>
               <button id="submit-goal-btn" type="button" data-action="submit-goal" ${canSubmit ? "" : "disabled"} class="inline-flex items-center gap-1.5 rounded-[5px] bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#A78BFA] disabled:cursor-not-allowed disabled:bg-[#27272A] disabled:text-[#71717A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A78BFA]">
                 <span>Start chat</span>
@@ -2100,7 +2105,10 @@ async function submitGoal() {
   appState.homeProblem = null;
   renderAll();
   const { template, ...team } = teamResult(appState.team);
-  const reply = await api.send("POST", "/api/lead-chats", { text, template, team });
+  const reply = await api.send("POST", "/api/lead-chats", {
+    ...{ text, template, team },
+    planMode: appState.isHomePlanMode,
+  });
   appState.isSubmittingGoal = false;
   if (!reply.ok) {
     appState.homeProblem = reply.error;
@@ -2108,6 +2116,7 @@ async function submitGoal() {
   }
   appState.promptText = "";
   appState.team = null;
+  appState.isHomePlanMode = false;
   openChat(reply.data.chatId);
 }
 
@@ -2154,7 +2163,17 @@ async function chatRequest(work) {
   return reply.ok;
 }
 
-const sendChat = (text) => chatRequest(() => api.send("POST", chatUrl("/messages"), { text }));
+const planModeNow = () => isPlanMode(appState.planModes.get(appState.activeChatId), appState.chat);
+const sendChat = (text) =>
+  chatRequest(() => api.send("POST", chatUrl("/messages"), { text, planMode: planModeNow() }));
+
+// Works out the steps of the newest proposal. What was planned is settled then, so plan mode ends.
+async function usePlan() {
+  const id = appState.activeChatId;
+  if (!(await chatRequest(() => api.send("POST", chatUrl("/plan"))))) return;
+  appState.planModes.set(id, false);
+  drawChat();
+}
 
 async function sendDraft() {
   const id = appState.activeChatId;
@@ -2215,7 +2234,7 @@ function chatOp({ op, runId, taskId, revision }) {
     if (planWindow.hasUnsaved(runId)) return planWindow.open(findRun(runId).plan);
     return void chatRequest(() => startPlan(runId, Number(revision)));
   }
-  if (op === "retry-plan") return void chatRequest(() => api.send("POST", chatUrl("/plan")));
+  if (op === "retry-plan") return void usePlan();
   if (op === "resend") return void sendChat(appState.chat.turns.at(-1).text);
   if (op === "show-run") {
     appState.activeRunId = runId;
@@ -2235,6 +2254,7 @@ function drawChat(toEnd = false) {
     isAnswering: chat?.state === "answering",
     isSending: isSendingChat || chat === null,
     problem: appState.chatProblem,
+    planMode: planModeNow(),
     canvasRunId: isCanvasShown() ? appState.activeRunId : null,
     isBusy: (runId, taskId) => isSendingChat || appState.busy.has(`${runId}/${taskId}`),
   });
@@ -2603,6 +2623,21 @@ const ACTIONS = new Map([
   ["chat-choice", (el) => void sendChat(el.dataset.text)],
   ["chat-op", (el) => chatOp(el.dataset)],
   ["chat-send", () => void sendDraft()],
+  [
+    "chat-plan-mode",
+    () => {
+      appState.planModes.set(appState.activeChatId, !planModeNow());
+      drawChat();
+    },
+  ],
+  [
+    "home-plan-mode",
+    () => {
+      appState.isHomePlanMode = !appState.isHomePlanMode;
+      renderHomeScreen();
+      paint();
+    },
+  ],
   ["chat-stop", () => void chatRequest(() => api.send("POST", chatUrl("/stop")))],
   ["open-team", chooseTeam],
   ["open-preview", (el) => openPreview(el.dataset.id)],

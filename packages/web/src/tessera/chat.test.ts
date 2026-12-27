@@ -4,6 +4,7 @@ import {
   chatItems,
   chatState,
   currentPlanId,
+  isPlanMode,
   runsWithoutChat,
   type Chat,
   type PlanCard,
@@ -396,5 +397,36 @@ describe("cancelled steps", () => {
   test("the work is over when every step was cancelled", () => {
     const card = cardOf(plan({ status: "approved", liveTasks: [cancelled], final: final("not_finished") }));
     expect(card).toMatchObject({ title: "Cancelled", tone: "quiet" });
+  });
+});
+
+describe("plan mode", () => {
+  const written = () => proposes({ planId: null, draft: "What you get\n- A list" });
+
+  test("shows the written plan, and only the user has something made of it", () => {
+    const [card] = cardsOf(chat(written()));
+    expect(card).toMatchObject({ title: "The plan", draft: "What you get\n- A list", tone: "waits" });
+    expect(card!.buttons.map(({ op, label }) => [op, label])).toEqual([
+      ["retry-plan", "Use this plan"],
+      ["change", "Change something"],
+    ]);
+  });
+
+  test("only the newest written plan can be used", () => {
+    const [older, newer] = cardsOf(chat(written(), written()));
+    expect(older).toMatchObject({ status: "Replaced by a newer version below", buttons: [] });
+    expect(ops(newer!)).toContain("retry-plan");
+  });
+
+  test("a plan that is ready to start can still be started while a newer one is only written down", () => {
+    expect(ops(cardsOf(chat(proposes(), written()), plan())[0]!)).toContain("start-plan");
+  });
+
+  test("stays as the last message was sent, until the user presses the switch", () => {
+    const planned = chat(turn({ planMode: true }));
+    expect(isPlanMode(undefined, planned)).toBe(true);
+    expect(isPlanMode(false, planned)).toBe(false);
+    expect(isPlanMode(undefined, chat(turn()))).toBe(false);
+    expect(isPlanMode(undefined, null)).toBe(false);
   });
 });

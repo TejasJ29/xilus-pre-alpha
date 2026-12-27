@@ -40,7 +40,8 @@ Keep the terminal open while you use the app. **Ctrl+C** stops it.
 
 1. In the start window, choose a template.
 2. Say what you want, for example: _"A small notes app. Plain HTML, CSS and JavaScript, no libraries."_
-3. Read the plan the Lead makes, and start it.
+3. Read the plan the Lead makes, and start it. To think it through first, switch on **Plan mode** at the message box
+   (Tessera): the Lead writes the plan in the chat, and nothing is made of it until you press **Use this plan**.
 4. The agents build, and their work is checked and reviewed. If a step gets stuck, the app says why.
 5. When all steps are done, look at the result: **Open preview** in the window "The whole plan" (Tessera), or **Try it
    out** (Studio).
