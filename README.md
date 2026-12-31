@@ -10,12 +10,11 @@ steps, agents build them, and nothing goes into your project without your yes.
 
 1. **[Node](https://nodejs.org) 22.18 or newer.** It brings npm with it.
 2. **[Git](https://git-scm.com).**
-3. **One AI, with your own account.** One of these is enough, and you can use both:
+3. **One AI, with your own account.** One of these is enough, and you can use more:
    - **[Claude Code](https://code.claude.com/docs).** Run `claude` once in a terminal and sign in.
    - **Codex**, with your ChatGPT account: see [CODEX.md](CODEX.md). It is new here, and so far only tested with a
      pretend Codex, never with a real account.
-
-OpenCode can build steps too, but it cannot lead, so OpenCode alone is not enough.
+   - **[OpenCode](https://opencode.ai)**, with a model you connected in it. It too was only tested with a pretend AI.
 
 ## Start it
 
@@ -30,7 +29,7 @@ npm start
 The first start takes a minute or two, because it installs the packages. Then the app opens in your browser. The
 window **Connect your AI** shows what is ready and what is left to do. On Windows you can also double-click `start.cmd`.
 
-You only choose **who leads**: for example Claude Opus, or a model of your Codex. The Lead makes the plans and talks with
+You only choose **who leads**: for example Claude Opus, or a model of your Codex or OpenCode. The Lead makes the plans and talks with
 you. Who reviews, who answers in the chat and who builds is set for you. You can change it later in **Settings >
 Connectors**.
 
@@ -99,7 +98,8 @@ The project must be a Git repository with at least one commit. The app checks th
 
 - **It uses your own Claude or ChatGPT plan.** Every plan, step and review counts against your limits. The allowance
   limits in this app only watch Claude.
-- **Your code goes to the company of the AI you use**: Anthropic for Claude, OpenAI for Codex.
+- **Your code goes to the company of the AI you use**: Anthropic for Claude, OpenAI for Codex, and
+  for OpenCode the company of the model you chose.
 - **The checks run code that the agents wrote**, on your computer and with your rights. Only use it for projects and
   goals you trust.
 - **The links in the terminal hold a key to the app.** Do not share them. Every start makes new ones.
