@@ -19,6 +19,11 @@ export function addressWithToken(
 
 type Click = Pick<MouseEvent, "button" | "ctrlKey" | "metaKey" | "shiftKey" | "preventDefault">;
 
+// Without a link to follow, such as from the search.
+export function goToOtherPage(path: string): void {
+  location.assign(addressWithToken(path, currentToken(), false) ?? path);
+}
+
 // For `click` (also from the keyboard) and `auxclick` (the middle button) of such a link.
 export function openOtherPage(event: Click, path: string): void {
   if (event.button > 1) return; // the right button only opens the browser's menu

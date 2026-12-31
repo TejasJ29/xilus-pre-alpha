@@ -24,6 +24,10 @@ export type ChatSummary = {
   template: string;
   createdAt: string;
   planIds: string[]; // oldest first
+  state?: Turn["state"]; // of its newest answer
+  turns?: number;
+  pinned?: boolean;
+  archived?: boolean;
 };
 
 export type Proposal = {
@@ -55,6 +59,7 @@ export type Chat = { id: string; template: string; state: Turn["state"]; turns: 
 export type ChatButton = { op: string; label: string; main: boolean; taskId: string | null };
 export type Tone = "busy" | "waits" | "done" | "problem" | "quiet";
 export type Step = {
+  id?: string; // once it is there to be done
   title: string;
   status: string;
   tone: Tone;
@@ -81,6 +86,7 @@ export type ChatItem =
   | { kind: "user"; key: string; text: string; files?: ChatFile[] }
   | { kind: "lead"; key: string; text: string; choices: string[] }
   | { kind: "answering"; key: string }
+  | { kind: "waiting"; key: string; text: string; files?: ChatFile[] } // written while the Lead answers
   | { kind: "problem"; key: string; text: string; buttons: ChatButton[] }
   | { kind: "fix"; key: string; planId: string; note: string; button: ChatButton | null }
   | { kind: "plan"; key: string; card: PlanCard };
@@ -105,7 +111,7 @@ const STEP_WORDS = new Map<CardState, [string, Tone]>([
   ["Cancelled", ["Cancelled", "quiet"]],
 ]);
 
-// The buttons of a canvas card that matter in the chat. Stopping and cancelling stay on the canvas.
+// The buttons of a step that matter in the chat. Stopping and cancelling stay on the board.
 const STEP_BUTTONS = new Map([
   ["open-work", "Look at it"],
   ["open-change", "See the change"],
@@ -119,9 +125,13 @@ const FINAL_BUTTONS = new Map([
   ["fix-plan", "Fix these problems"],
   ["check-plan", "Check everything"],
   ["open-final", "Look at the result"],
+  ["open-pr", "Open a pull request"],
   ["open-undo", "Undo this plan"],
   ["stop-undo", "Stop the checks"],
 ]);
+
+// Then the report about it is whole.
+const OVER = new Set(["merged", "undone", "dropped"]);
 
 // All steps are collected, so there is something to look at.
 const PREVIEW_STATES = new Set(["needs_check", "waiting_for_ok", "failed", "merged"]);
@@ -152,10 +162,11 @@ function stepOf(card: Card, run: Run): Step {
   }
   // It can never start, and cancelling is all that is left to do.
   const isStranded = card.state === "Blocked" && !card.actions.some(({ op }) => op !== "cancel");
-  // Nobody has to think about the agent of a step that is all right, so it is offered on the canvas only.
+  // Nobody has to think about the agent of a step that is all right, so it is offered on the board only.
   const needsAgent = card.state === "Blocked" || card.actions.some(({ op, main }) => op === "give" && main);
   const buttons = buttonsOf(card, isStranded ? new Map([["cancel", "Cancel this step"]]) : STEP_BUTTONS);
   return {
+    id: card.id,
     title: shortTitle(card.title),
     status,
     tone,
@@ -176,7 +187,12 @@ function finalProgress(card: Card, run: Run): Progress | null {
   const preview = button("open-preview", "Open preview", isFinished, card.id);
   const hasPreview =
     PREVIEW_STATES.has(final?.state ?? "") && (final?.candidate ?? final?.planTip ?? null) !== null;
-  const buttons = [...(hasPreview ? [preview] : []), ...buttonsOf(card, FINAL_BUTTONS)];
+  const report = button("open-report", "How it went", false);
+  const buttons = [
+    ...(hasPreview ? [preview] : []),
+    ...buttonsOf(card, FINAL_BUTTONS),
+    ...(OVER.has(final?.state ?? "") ? [report] : []),
+  ];
   const say = (title: string, status: string, tone: Tone, problem: string | null = null): Progress => ({
     title,
     status,
@@ -248,7 +264,7 @@ function progress(run: Run): Progress {
   );
   if (isUsersTurn) return say("Your turn", "Something is ready for you to look at", "waits");
   if (has("Blocked")) return say("Your turn", "A step is stuck", "problem");
-  if (has("Starting", "Working", "Checking", "Reviewing")) {
+  if (has("Starting", "Working", "Checking", "Reviewing", "Trying again")) {
     return say("Your agents are at work", "You can keep writing here meanwhile", "busy");
   }
   if (summaryState(run) === "Cancelled") return say("Cancelled", "Every step was cancelled", "quiet");
@@ -361,7 +377,8 @@ export function fixButton({ step, planId }: Fix, offeredAt: string | null, runs:
   }
   const task = plan.liveTasks?.[step - 1];
   const isOpen =
-    (task?.status === "blocked" && task.paused === null) || task?.review === "waiting_for_approval";
+    (task?.status === "blocked" && task.paused === null && !task.cutOff) ||
+    task?.review === "waiting_for_approval";
   return task !== undefined && isOpen ? button("send-fix", "Fix it", true, task.id) : null;
 }
 

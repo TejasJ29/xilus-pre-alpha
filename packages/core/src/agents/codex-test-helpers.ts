@@ -8,7 +8,8 @@ export type FakeCodex = {
   answers?: Record<string, Record<string, unknown>>;
   layers?: object[]; // more settings, as a company or the computer can set them
   // What it prints once it has the task: a line as it is, {call: [tool, input]} to ask the app for a tool and
-  // wait for the answer, {long: n} for a line of n characters, or {many: [n, line]}.
+  // wait for the answer, {long: n} for a line of n characters, {many: [n, line]}, or
+  // {together: [line, line]} for lines that arrive in one piece.
   lines?: unknown[];
   models?: object[];
   login?: string; // what it says about the sign-in, on stderr

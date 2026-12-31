@@ -44,6 +44,7 @@ const giveBody = z.strictObject({
   }),
 });
 const allowBody = z.strictObject({ finding: z.int().positive() });
+const autoPickBody = z.strictObject({ on: z.boolean() });
 
 type TaskAction = "stop" | "retry" | "cancel" | "check" | "approve" | "sendBack";
 type PlanAction = "check" | "stopCheck" | "merge" | "drop";
@@ -60,6 +61,9 @@ export type RunActions = Pick<TaskRunner, "start" | "reviewState" | "difference"
   agentsAtOnce?: TaskRunner["agentsAtOnce"]; // without both of these there are no such routes
   setAgentsAtOnce?: TaskRunner["setAgentsAtOnce"];
   continueAll?: TaskRunner["continueAll"]; // without it there is no such route (tests of other things)
+  goOn?: TaskRunner["goOn"]; // the same
+  autoPick?: TaskRunner["autoPick"]; // without both of these there are no such routes
+  setAutoPick?: TaskRunner["setAutoPick"];
 };
 type Refusable = { ok: true } | Extract<Awaited<ReturnType<RunActions["sendBack"]>>, { ok: false }>;
 
@@ -122,6 +126,18 @@ export function registerRunRoutes(
       if (result.kind === "not_found") return fail(reply, 404);
       if (result.kind === "invalid") return reply.code(400).send({ error: result.reason });
       return refuse(reply, result);
+    });
+  }
+
+  // "Pick the AI for each step automatically".
+  const { autoPick, setAutoPick } = runner;
+  if (autoPick && setAutoPick) {
+    app.get("/api/auto-pick", async () => ({ on: autoPick() }));
+    app.put("/api/auto-pick", { bodyLimit: 1024 }, async (request, reply) => {
+      const body = autoPickBody.safeParse(request.body);
+      if (!body.success) return fail(reply, 400);
+      setAutoPick(body.data.on);
+      return { on: autoPick() };
     });
   }
 
@@ -235,6 +251,11 @@ export function registerRunRoutes(
         return reply.code(202).send({ startsAnew, queued, waitsFor, pausedUntil });
       },
     );
+  }
+  const { goOn } = runner;
+  if (goOn) {
+    // A step that was cut off because the app closed goes on in its folder. 202: started or queued.
+    actionRoute("/api/tasks/:id/go-on", emptyBody, goOn, (reply) => reply.code(202).send({ goingOn: true }));
   }
   // 202: the checks have been started, not finished. The task's `review` in the plan shows how far they are.
   actionRoute("/api/tasks/:id/check", emptyBody, runner.check, (reply) =>

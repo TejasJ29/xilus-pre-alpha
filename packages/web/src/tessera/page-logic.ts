@@ -14,6 +14,24 @@ type Extras = {
 
 const SHOWN_FILES = 3;
 
+// What the start of the app picked up again (GET /api/pickup).
+type PickedUp = { steps?: unknown; checks?: unknown; plans?: unknown; answers?: unknown };
+
+// One short line, or null if nothing was picked up. What could not go on says so where it is.
+export function pickedUpText(data: unknown): string | null {
+  const { steps, checks, plans, answers } = (data ?? {}) as PickedUp;
+  const parts = [
+    [steps, "step", "steps"],
+    [checks, "check", "checks"],
+    [plans, "plan", "plans"],
+    [answers, "chat answer", "chat answers"],
+  ].flatMap(([n, one, many]) => (typeof n === "number" && n > 0 ? [`${n} ${n === 1 ? one : many}`] : []));
+  if (parts.length === 0) return null;
+  const last = parts.pop()!;
+  const list = parts.length === 0 ? last : `${parts.join(", ")} and ${last}`;
+  return `Picked up where you left off: ${list}.`;
+}
+
 // What a reply that says "done" still has to tell the user, or null if there is nothing.
 export function replyWarning(data: unknown): string | null {
   const { queued, waitsFor, leftover, folderLeftBehind, maybeInMain } = (data ?? {}) as Extras;

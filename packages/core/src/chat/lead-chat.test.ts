@@ -71,11 +71,14 @@ describe("a project chat", () => {
     expect((await say(id, "make it")).state).toBe("ready");
     expect(asked).toEqual([f.repo]);
     expect(runner.list()).toMatchObject([{ id, project: "shop" }]);
+    expect(runner.folder(id)).toEqual({ ok: true, dir: f.repo });
     expect(JSON.stringify(listEvents(f.db, { taskId: leadChatTaskId(id) }))).not.toContain(f.repo);
 
     const lost = await ask();
     expect(lost).toMatchObject({ state: "failed" });
     expect(lost.turns[0]!.reason).toMatch(/not on this computer any more/);
+    expect(runner.folder(lost.id)).toMatchObject({ kind: "busy", reason: lost.turns[0]!.reason });
+    expect(runner.folder("nope")).toEqual({ ok: false, kind: "not_found" });
   });
 
   it("keeps the agent's raw messages, and Just chat, apart from it", async () => {
@@ -88,6 +91,38 @@ describe("a project chat", () => {
     expect(f.justChat.list().map((chat) => chat.id)).toEqual([other]);
     expect(f.justChat.get(id)).toBeNull();
     expect(runner.get(other)).toBeNull();
+  });
+
+  it("keeps the name, pin and archive the user chose, also after a restart", async () => {
+    const { id } = await ask("first words");
+    expect(runner.list()).toMatchObject([{ title: "first words", pinned: false, archived: false }]);
+    expect(runner.change(id, { title: "  The shop  ", pinned: true }).ok).toBe(true);
+    expect(runner.change(id, { archived: true }).ok).toBe(true);
+    runner = f.makeRunner(); // a new one has only the log
+    expect(runner.list()).toMatchObject([{ id, title: "The shop", pinned: true, archived: true }]);
+    expect(runner.change(id, { archived: false, pinned: false, title: "Shop" }).ok).toBe(true);
+    expect(runner.list()).toMatchObject([{ title: "Shop", pinned: false, archived: false }]);
+    // The changes are no part of the conversation.
+    expect(runner.get(id)).toMatchObject({ state: "ready", turns: [{ text: "first words" }] });
+    expect(runner.get(id)!.turns).toHaveLength(1);
+    expect(runner.change("nope", { pinned: true })).toEqual({ ok: false, kind: "not_found" });
+    expect(() => runner.change(id, { title: `my ${KEY}` })).toThrow(/key or password/);
+    expect(() => runner.change(id, { title: "   " })).toThrow(/1 to 100/);
+    expect(JSON.stringify(listEvents(f.db, {}))).not.toContain(KEY);
+  });
+
+  it("is not archived while it answers or its plan is being made", async () => {
+    f.says(question, ["--hang"]);
+    const id = idOf(runner.start("a page", "web-dev"));
+    expect(runner.change(id, { archived: true })).toMatchObject({ reason: "the chat is still answering" });
+    expect(runner.change(id, { title: "Meanwhile" }).ok).toBe(true);
+    runner.stop(id);
+    await settledChat(id);
+    f.says(proposal());
+    await say(id, "make it");
+    expect(runner.change(id, { archived: true })).toMatchObject({ kind: "busy" }); // still planning
+    markPlanFailed(f.db, runner.list()[0]!.planIds[0]!, "no");
+    expect(runner.change(id, { archived: true }).ok).toBe(true);
   });
 
   it("sends the earlier turns again", async () => {
@@ -337,11 +372,13 @@ describe("no answer", () => {
     f.says(proposal(), ["--hang"]);
     const id = idOf(runner.start("hi", "web-dev"));
     expect(runner.get(id)!.state).toBe("answering");
+    expect(runner.list()).toMatchObject([{ id, state: "answering", turns: 1 }]);
     expect(runner.send(id, "more")).toMatchObject({ ok: false, reason: "the chat is still answering" });
     expect(runner.requestPlan(id)).toMatchObject({ ok: false, reason: "the chat is still answering" });
     expect(runner.stop(id).ok).toBe(true);
     expect((await settledChat(id)).turns[0]!.reason).toBe("stopped by the user");
     expect(listPlans(f.db, 50)).toEqual([]);
+    expect(runner.list()).toMatchObject([{ state: "failed" }]);
     expect(runner.stop(id)).toMatchObject({ ok: false, kind: "busy" });
     f.says(question);
     expect((await say(id, "again")).state).toBe("ready");
@@ -365,7 +402,7 @@ describe("no answer", () => {
     f.says(proposal(), ["--hang"]);
     const id = idOf(runner.start("hi", "web-dev"));
     await runner.stopRunning();
-    expect(runner.get(id)!.turns[0]!.reason).toBe("the app was closed");
+    expect(runner.get(id)!.turns[0]!.reason).toBe(CUT_OFF); // asked again at the next start
     expect(runner.start("hi", "web-dev")).toMatchObject({ ok: false, reason: "the server is shutting down" });
   });
 
@@ -428,4 +465,14 @@ it("a message cannot fake a part of the prompt", () => {
   expect(prompt.split("\n").filter((line) => line === "## How to answer")).toHaveLength(1);
   expect(prompt).not.toContain("@secret");
   expect(prompt).toContain('"frontend": Frontend builder. Pages.');
+});
+
+it("the Lead knows what a file the user named with an at sign is, and the prompt itself names none", () => {
+  const message = 'Make @src/page.html like @"my notes.txt"';
+  const prompt = buildLeadChatPrompt({ history: [], message, roles: [], plans: [] });
+  // As the message is written in there.
+  expect(prompt).toContain('"Make \\u0040src/page.html like \\u0040\\"my notes.txt\\""');
+  expect(prompt).toMatch(/\(\\u0040src\/page\.html, or .+\n +means that file or folder of the project/);
+  // The program that runs the Lead would put the file itself into the prompt.
+  expect(prompt).not.toContain("@");
 });

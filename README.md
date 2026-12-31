@@ -36,6 +36,16 @@ Connectors**.
 
 Keep the terminal open while you use the app. **Ctrl+C** stops it.
 
+## Get a newer version
+
+Stop the app with **Ctrl+C**. Then, in its folder:
+
+```
+git pull
+npm ci
+npm start
+```
+
 ## Your first app
 
 1. In the start window, choose a template.
@@ -52,13 +62,20 @@ Keep the terminal open while you use the app. **Ctrl+C** stops it.
 
 ## Two pages, the same work
 
-`npm start` opens **Tessera**, with the agents as cards on a canvas. `npm start -- studio` opens **Studio**, with every
-step as a row. You can switch between them at the top right.
+`npm start` opens **Tessera**: the chat with the Lead, and the steps beside it. `npm start -- studio` opens **Studio**, with
+every step as a row. To switch, click the name of the other one: at the bottom left in Tessera, at the top right in Studio.
+
+In the sidebar of Tessera:
+
+- **Canvas** shows the steps as cards on a sheet, with lines for what builds on what.
+- **Office** shows your agents at their desks while they work.
+- **Decisions** shows who decided what, and why.
+- **How it went**, on a finished job, shows the time, what it used, and what was sent back.
 
 ## Use it on your own project
 
-The app begins with a small test project in `sandbox/hello-repo`. Press **Projects** in the sidebar of Tessera, below
-the chats, for the other Git projects it finds on your computer, in folders such as `~/Projects`, `~/code` and
+The app begins with a small test project in `sandbox/hello-repo`. Press the name of the project at the
+bottom of Tessera's sidebar for the other Git projects it finds on your computer, in folders such as `~/Projects`, `~/code` and
 `~/Documents/GitHub`. Press one, and new chats work on it. A chat stays with the project it was begun in.
 
 It lists your GitHub projects too, with a **Download** button, if you have GitHub's own tool: install it from
@@ -74,8 +91,8 @@ $env:ACR_PROJECT_DIR = "C:\code\my-project"; npm start
 ACR_PROJECT_DIR=~/code/my-project npm start
 ```
 
-The project must be a Git repository with at least one commit, and its `package.json` must have a `check` script that
-is committed on `main`. Without that script every step is blocked, because the app cannot check the work.
+The project must be a Git repository with at least one commit. The app checks the work with the `check` script in its
+`package.json`. If there is none, the app adds a basic one, which reaches your project only with your final OK.
 `starter-project/` has a small example.
 
 ## Good to know
@@ -87,7 +104,11 @@ is committed on `main`. Without that script every step is blocked, because the a
   goals you trust.
 - **The links in the terminal hold a key to the app.** Do not share them. Every start makes new ones.
 - **Never share the `data` folder.** It has your chats, and your Codex sign-in if you use Codex.
-- The app only listens on your own computer. Nothing is pushed to GitHub.
+- **Closing the app stops the work.** It goes on when you start the app again. Where that may not be safe, it asks you.
+- The app only listens on your own computer. It sends something to GitHub only when you press the button for it, and it
+  first shows what goes where.
+- **After an update**, an older version of the app cannot open your `data` folder any more. Keep a copy of the folder if
+  you may want to go back.
 
 ## If something goes wrong
 
@@ -96,7 +117,7 @@ is committed on `main`. Without that script every step is blocked, because the a
 | "Port 4317 is already in use" | The app may already be running in another terminal. Or set `ACR_PORT` to another number, such as 4318. |
 | Claude cannot be used | Run `claude` in a terminal, sign in, and restart the app. Update it with `claude update`. |
 | Codex cannot be used | See [CODEX.md](CODEX.md). It needs a sign-in of its own for this app. |
-| "the project has no "check" script" | See "Use it on your own project" above. |
+| "a "check" entry or "scripts" that are not usable" | Put a `check` script in the `package.json` of your project. |
 | The preview speaks of a "server program" | Your app has a file called `app.js`, `main.js` or `server.js`. For a simple web page you can ignore this. |
 
 For anything else, copy what the terminal says, **without the links**, and

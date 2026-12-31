@@ -61,6 +61,20 @@ async function startChat(text = "hi"): Promise<string> {
 }
 
 describe("chat routes", () => {
+  test("renames and archives a chat, and checks what is asked", async () => {
+    const id = await startChat();
+    await settled(f.runner, id);
+    const put = (url: string, payload: object | string, type = "application/json") =>
+      app.inject({ method: "PUT", url, headers: { ...headers, "content-type": type }, payload });
+    const url = `/api/chats/${id}`;
+    expect((await put(url, { title: "Talk", archived: true })).statusCode).toBe(200);
+    expect((await get("/api/chats")).json()).toMatchObject([{ title: "Talk", archived: true }]);
+    expect((await put(url, { archived: "no" })).statusCode).toBe(400);
+    expect((await put(url, { title: "ghp_" + "a1B2".repeat(9) })).statusCode).toBe(400);
+    expect((await put(url, "x", "text/plain")).statusCode).toBe(415);
+    expect((await put(`/api/chats/${UNKNOWN}`, { pinned: true })).statusCode).toBe(404);
+  });
+
   test("start, read, continue and list a chat", async () => {
     const id = await startChat("first question");
     await settled(f.runner, id);

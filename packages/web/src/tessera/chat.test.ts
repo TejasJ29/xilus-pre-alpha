@@ -250,10 +250,10 @@ describe("the same card after the start", () => {
   test.each([
     ["needs_check", "All steps are done", ["check-plan"]],
     ["checking", "Almost there", []],
-    ["waiting_for_ok", "Everything passed", ["open-final"]],
+    ["waiting_for_ok", "Everything passed", ["open-final", "open-pr"]],
     ["failed", "The last check did not pass", ["check-plan", "open-final"]],
-    ["merged", "Finished", ["open-final"]],
-    ["dropped", "Given up", []],
+    ["merged", "Finished", ["open-final", "open-pr", "open-report"]],
+    ["dropped", "Given up", ["open-report"]],
   ])("the whole work, %s: %s", (state, title, buttons) => {
     const card = cardOf(
       plan({ status: "approved", liveTasks: [live({ status: "done" })], final: final(state) }),

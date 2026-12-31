@@ -5,19 +5,48 @@
 // right away (collect-work.ts). A finished plan is checked as a whole and brought into main, or given
 // up, by finish-plan.ts, which shares the places for agents and checks with the tasks.
 // A task blocked during its checks can be checked again (same work) or retried (built from the start).
-// When the user's Claude allowance runs low, builders are stopped and nothing new is started; what was
-// paused goes on later (pausing.ts, go-on.ts).
+// When the user's Claude allowance runs low, Claude's builders are stopped and no new one is started; what
+// was paused goes on later (pausing.ts, go-on.ts). Builders of other companies work on meanwhile.
 import { isAbsolute } from "node:path";
-import { filesOverlap } from "../plan/validate-plan.ts";
+import { usesClaudeAllowance } from "../agents/claude-adapter.ts";
+import { filesOverlap } from "../plan/files-overlap.ts";
 import { clean } from "../runner/redact.ts";
-import { changeAgent, isGivenAway, type SeenTask } from "../storage/agent-change.ts";
+import {
+  changeAgent,
+  isGivenAway,
+  listGivenByApp,
+  type ChangeBy,
+  type SeenTask,
+} from "../storage/agent-change.ts";
+import { autoPick, saveAutoPick } from "../storage/auto-pick.ts";
 import type { AgentsSetting } from "../storage/agents-at-once.ts";
 import { allowancePause, type AllowancePause } from "../storage/allowance.ts";
 import { approvalMode, saveApprovalMode, type ApprovalMode } from "../storage/approval-mode.ts";
 import type { Database } from "../storage/db.ts";
 import { latestTaskEvent } from "../storage/events.ts";
 import { listPlansWithOpenCheck, mainAtStart, noteMainAtStart } from "../storage/plan-final.ts";
-import { endTaskPause, listQuietBlockedTasks, taskPause } from "../storage/pauses.ts";
+import {
+  cutOffPayload,
+  endTaskPause,
+  holdCutOff,
+  listCutOffTasks,
+  listPausedTasks,
+  listQuietBlockedTasks,
+  taskCutOff,
+  waitingWork,
+} from "../storage/pauses.ts";
+import {
+  HELD_STEP,
+  listStartedPlanIds,
+  listWaitingRetries,
+  MAX_RESUMES,
+  recordPlanStarted,
+  recordResumed,
+  recordRetryWaiting,
+  resumesInARow,
+  unfinishedWork,
+  unprovenWork,
+} from "../storage/resume.ts";
 import { getPlan, type Plan } from "../storage/plans.ts";
 import { allowSecrets as saveAllowedSecrets, blockedSecrets } from "../storage/secrets.ts";
 import {
@@ -27,17 +56,21 @@ import {
   builderMayStillRun,
   changeTaskStatus,
   checksPassed,
+  closedCleanly,
   countRetries,
   endPass,
   getTask,
+  latestBlockedReason,
   latestFailure,
   latestSubmission,
   latestWorkBlock,
+  listBlockedTaskIds,
   listApprovedTasks,
   listCollectedTasks,
   listLockingTasks,
   listPlanTasks,
   listQuietTasks,
+  listReviewTasks,
   listTasksToDecide,
   markInterruptedChecks,
   saveUserNote,
@@ -45,19 +78,25 @@ import {
   type SubmittedWork,
   type Task,
   tryMayStillRun,
+  wasInterrupted,
 } from "../storage/tasks.ts";
 import { leadDecision, saveDecision } from "../team/lead-decision.ts";
 import { builderProcess } from "../storage/builder-process.ts";
 import { endOldPrograms, isOwnFolder } from "../old-program.ts";
 import { isUncPath } from "../worktree.ts";
 import { createAgentCount, type AgentsAtOnce } from "./agent-count.ts";
+import { moveOntoCheck } from "./basic-check.ts";
+import { NO_CHECK_SCRIPT } from "./check-steps.ts";
 import { buildTask, stopJob, type BuildConfig, type BuildControl } from "./build-task.ts";
 import { BRANCH_MOVED, branchCommit, checkTask, fixForUser, type CheckJob } from "./check-work.ts";
 import { collectWork, recordMissedMerge, startPoint } from "./collect-work.ts";
 import { agentText, plainText, readNote, shortReason } from "./findings.ts";
 import { createPlanFinisher, planEndedReason, type PlanFinisher, type Refused } from "./finish-plan.ts";
 import { goOnInFolder, submitAsItIs } from "./go-on.ts";
-import { createPausedTasks, type CannotGoOn, type PausedView } from "./paused-tasks.ts";
+import { createPausedTasks, type CannotGoOn, type CutOffView, type PausedView } from "./paused-tasks.ts";
+import { handOverFor } from "./hand-over.ts";
+import { createRepairs } from "./repair.ts";
+import { openRepair, resetRepairs, type Planned } from "../storage/repairs.ts";
 import { createPauseWatch, pauseText } from "./pausing.ts";
 import { createPlaces } from "./places.ts";
 import { taskDifference, type TaskDifference } from "./plan-contents.ts";
@@ -114,6 +153,9 @@ export type StartResult =
   // another plan's task is changing. `waitsFor` and `pausedUntil` as for a retry.
   { ok: true; started: string[]; queued: string[]; waitsFor?: string; pausedUntil?: string } | Refused;
 
+// What the start of the app picked up again. `held`: steps that wait for the user's Go on instead.
+export type Resumed = { steps: number; checks: number; plans: number; held: number };
+
 // `goingOn`: the ids of the tasks that go on, now or as soon as there is a free place. `plans`: the plans
 // whose checks run again.
 export type ContinueResult = { ok: true; goingOn: string[]; plans: string[]; cannot: CannotGoOn[] } | Refused;
@@ -136,6 +178,9 @@ export type TaskRunner = {
   // Work that exists is over: like Try again, in a new folder and branch, and the new agent is told what was
   // wrong. `seen`: what was on the user's screen. The goal, the files and the test stay as approved.
   giveTo: (taskId: string, agentId: string, seen: SeenTask) => GiveResult;
+  // Whether the app picks the AI for each step, and gives a step on that does not get through.
+  autoPick: () => boolean;
+  setAutoPick: (on: boolean) => void;
   // Ends the task for good and removes its worktrees. Branches and events are kept.
   cancel: (taskId: string) => Promise<CancelResult>;
   // Runs the checks again on the work of a task in 'review', or of one blocked during its checks.
@@ -171,6 +216,13 @@ export type TaskRunner = {
   // The user pressed Continue: everything paused goes on that can, also from before a restart, and the Lead
   // looks at finished work that waits for it. Refused while the allowance is still low.
   continueAll: () => ContinueResult;
+  // Call once at startup, after the agents were looked at: picks up what was cut off when the app was closed
+  // or died, and what waited then. What the user stopped or cancelled stays as it is.
+  resume: () => Resumed;
+  // Null for a task that was not cut off by closing the app.
+  cutOffView: (task: Pick<Task, "id" | "status">) => CutOffView | null;
+  // The user pressed Go on: a step that was cut off goes on in its folder.
+  goOn: (taskId: string) => CheckResult;
   // A whole plan, once its tasks are over: checking it, the final OK, giving it up (finish-plan.ts).
   final: PlanFinisher;
   // What runs now (agents, checks, clean-ups), in words for the user; empty when idle. Tasks that only
@@ -179,6 +231,8 @@ export type TaskRunner = {
   // Pressed Try again, but not started yet. Only kept in memory, so a stop forgets them.
   waitingRetries: () => number;
   isRetryWaiting: (taskId: string) => boolean;
+  // Null unless the app is about to try this blocked step again by itself. Then why, in a few words.
+  repairing: (task: Pick<Task, "id" | "status">) => string | null;
   // Stops everything, waits until it has ended, and refuses new starts from then on. A task that
   // was being built is blocked; one that was being checked stays in 'review'.
   stopRunning: () => Promise<void>;
@@ -203,7 +257,22 @@ function isReady(db: Database, task: Task): boolean {
   return task.status === "todo" && task.dependencies.every((id) => getTask(db, id)?.status === "done");
 }
 
-const readyTasks = (db: Database, planId: string) => listPlanTasks(db, planId).filter((t) => isReady(db, t));
+// First the one that most others wait for, so that as many agents as possible soon have work.
+function readyTasks(db: Database, planId: string): Task[] {
+  const tasks = listPlanTasks(db, planId);
+  const waiting = new Map(tasks.map(({ id }) => [id, waitingFor(id, tasks)]));
+  return tasks.filter((t) => isReady(db, t)).sort((a, b) => waiting.get(b.id)! - waiting.get(a.id)!);
+}
+
+// How many steps cannot begin before this one is done, also through others.
+function waitingFor(id: string, tasks: Task[]): number {
+  const found = new Set([id]);
+  // A set takes in what is added while it is walked through.
+  for (const one of found) {
+    for (const task of tasks) if (task.dependencies.includes(one)) found.add(task.id);
+  }
+  return found.size - 1;
+}
 
 // Tasks of one plan never overlap (validate-plan.ts), but two plans can want the same file. Returns a
 // task that holds one of this task's files. Finished work comes first: that wait is the longest.
@@ -234,7 +303,9 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
   }
   // One job per task: from the start of its builder (or of a check) until its work passed or is blocked.
   const running = new Map<string, { control: BuildControl; done: Promise<void> }>();
-  const agentCount = createAgentCount(db, config.agentsAtOnce);
+  // The tasks that hold a place with a builder of another company than Claude's.
+  const othersAtWork = new Set<string>();
+  const agentCount = createAgentCount(db, { ...config.agentsAtOnce, others: () => othersAtWork.size });
   const agentPlaces = createPlaces(agentCount.look, fillFreePlaces);
   const gatePlaces = createPlaces(() => MAX_GATES);
   const countTimer = setInterval(() => {
@@ -251,6 +322,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
   // and like startedPlans this is only in memory. True: the user pressed Fix it, so the builder is told
   // why the last try did not work.
   const retries = new Map<string, boolean>();
+  const repairs = config.repair ? createRepairs(db, config.repair, repair) : null;
   // Tasks whose builder may live on: their folders are not removed. The event log knows this too
   // (builderMayStillRun), but not for a task that was cancelled while its builder ran.
   const lingering = new Set<string>();
@@ -263,6 +335,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
   // to "auto". Only in memory, like startedPlans: after a restart nothing runs by itself.
   const forLead = new Set<string>();
   const final = createPlanFinisher(db, {
+    repair: config.repair,
     checks,
     emptyHooksDir: config.emptyHooksDir,
     agentPlaces,
@@ -270,6 +343,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     isRunning: (taskId) => running.has(taskId) || cancelling.has(taskId),
     agents: config.agents,
     onTaskAdded(planId) {
+      recordPlanStarted(db, planId);
       startedPlans.add(planId);
       fillFreePlaces();
     },
@@ -334,15 +408,68 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
           unsafeFolders.add(taskId);
         }
         if (!closed) paused.jobEnded(taskId);
+        if (!closed) giveOn(taskId);
         fillFreePlaces();
       });
     running.set(taskId, { control, done });
   }
 
+  // A step that does not get through goes to a stronger agent by itself (hand-over.ts). Never while
+  // something may still run in its folder. Never throws.
+  // First the app's own repairs for this cause; when they are used up, a stronger agent.
+  function giveOn(taskId: string): void {
+    try {
+      const task = getTask(db, taskId);
+      if (task === null || running.has(taskId) || lingering.has(taskId) || tryMayStillRun(db, taskId)) return;
+      if (retries.has(taskId) || approvedPlanOf(task) === null || repairs?.plan(taskId)) return;
+      const { find, availableIds } = config.agents;
+      const next = availableIds
+        ? handOverFor(db, task, { find, availableIds }, { repeated: repairs !== null })
+        : null;
+      if (next !== null) give(taskId, next.to, next.seen, next.app);
+    } catch (err) {
+      console.error(`could not give task ${taskId} to another agent: ${shortReason(err)}`);
+    }
+  }
+
+  // A planned repair is due: a new try, or the same work checked again. During a pause it waits.
+  function repair(taskId: string, planned: Planned): void {
+    const task = getTask(db, taskId);
+    if (closed || task?.status !== "blocked" || running.has(taskId) || approvedPlanOf(task) === null) return;
+    if (planned.how === "recheck") check(taskId, { byApp: true });
+    else {
+      retries.set(taskId, true);
+      recordRetryWaiting(db, taskId, true);
+      fillFreePlaces();
+    }
+  }
+
+  // An agent that is not known counts as Claude's: the stricter rule.
+  function needsClaude({ assignedAgent }: Task): boolean {
+    const found = config.agents.find(assignedAgent, { isUnderWay: true });
+    return !found.ok || usesClaudeAllowance(found.adapter);
+  }
+
+  // Whether an agent can begin this task now. One of another company also may when Claude's allowance leaves
+  // no place, as long as the computer has room; those who wait for a place already go first.
+  function hasRoomFor(task: Task): boolean {
+    if (needsClaude(task)) return watch.now() === null && !agentPlaces.full();
+    if (agentPlaces.hasWaiting()) return false;
+    othersAtWork.add(task.id);
+    agentPlaces.look();
+    if (!agentPlaces.full()) return true;
+    othersAtWork.delete(task.id);
+    agentPlaces.look();
+    return false;
+  }
+
   // `task` has just been moved to 'claimed' or 'working', and a place was taken for it.
   function launch(task: Task, plan: Plan, work: (control: BuildControl) => Promise<boolean>): void {
     startJob(task.id, async (control) => {
-      const handedIn = await work(control).finally(agentPlaces.release);
+      const handedIn = await work(control).finally(() => {
+        othersAtWork.delete(task.id);
+        agentPlaces.release();
+      });
       if (handedIn) await checkWork(task.id, plan, control);
     });
   }
@@ -375,6 +502,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     if (commit === null || control.stopped) return;
     try {
       const result = approveAs("lead", taskId, commit);
+      // A clash with work collected before blocks it; the job's end then has it built again.
       if (result.ok || getTask(db, taskId)?.status !== "review") return;
       // Nothing is lost. If the approval was saved, a note after it would end it (approvedCommit).
       const reason = "reason" in result ? result.reason : "the task is gone";
@@ -485,8 +613,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     return `${reason}\n\n${found()}`;
   }
 
-  // Returns false when there is no free place.
-  function startRetries(started: string[]): boolean {
+  function startRetries(started: string[]): void {
     for (const [id, fixIt] of retries) {
       const task = getTask(db, id);
       const plan = task === null ? null : approvedPlanOf(task);
@@ -494,8 +621,8 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
         retries.delete(id);
         continue;
       }
-      if (closed || agentPlaces.full()) return false;
-      if (fileHolder(db, task, plan.projectDir) !== null) continue;
+      if (closed) return;
+      if (fileHolder(db, task, plan.projectDir) !== null || !hasRoomFor(task)) continue;
       const attempt = tryNumber(id) + 1;
       // Work blocked during its checks is built from the start, so it is claimed like a new task.
       const to = task.statusBeforeBlock === "review" ? "claimed" : task.statusBeforeBlock;
@@ -508,18 +635,18 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
       launchNew(back, plan, attempt);
       started.push(id);
     }
-    return true;
   }
 
   function startReady(): string[] {
     const started: string[] = [];
     if (closed) return started;
+    // Left from a start that failed.
+    for (const id of othersAtWork) if (!running.has(id)) othersAtWork.delete(id);
     agentPlaces.look();
-    if (watch.now() !== null) return started;
     // What was paused comes first: it holds files, and its work is half done.
-    paused.start(started);
+    if (watch.now() === null) paused.start(started);
     // Then the retries: the user asked for each of them by name.
-    if (!startRetries(started)) return started;
+    startRetries(started);
     for (const planId of startedPlans) {
       const plan = getPlan(db, planId);
       const over = plan === null || planEndedReason(db, planId) !== null;
@@ -528,8 +655,8 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
         continue;
       }
       for (const task of readyTasks(db, planId)) {
-        if (closed || agentPlaces.full()) return started;
-        if (fileHolder(db, task, plan.projectDir) !== null) continue;
+        if (closed) return started;
+        if (fileHolder(db, task, plan.projectDir) !== null || !hasRoomFor(task)) continue;
         // Moving to 'claimed' is only possible from 'todo', and nothing can come between this and
         // the check before it. That is what stops one task from being started twice.
         const claimed = changeTaskStatus(db, task.id, "claimed");
@@ -567,6 +694,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     if (!from.ok) return refused(from.reason);
 
     if (checks) noteMain(plan);
+    recordPlanStarted(db, planId);
     const alreadyStarted = startedPlans.has(planId);
     startedPlans.add(planId);
     if (forLeadNow.length > 0) forLead.add(planId);
@@ -576,7 +704,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     const queued = waiting.map((t) => t.id);
     const pause = waiting.length === 0 ? null : watch.now();
     if (pause !== null) {
-      if (alreadyStarted) return refusedByPause(pause);
+      if (alreadyStarted && started.length === 0) return refusedByPause(pause);
       return { ok: true, started, queued, waitsFor: pauseReason(pause), pausedUntil: pause.until };
     }
     const waitsFor = waiting // work for the Lead is not among them: that has started
@@ -596,7 +724,12 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     if (closed) return refused(SHUTTING_DOWN);
     const task = getTask(db, taskId);
     if (task === null) return notFound;
-    if (taskPause(db, task) !== null) {
+    if (repairs?.isPlanned(taskId)) {
+      repairs.cancel(taskId);
+      endTaskPause(db, task, USER_STOPPED); // so that it stays stopped, also after a restart
+      return { ok: true };
+    }
+    if (waitingWork(db, task) !== null) {
       endTaskPause(db, task, USER_STOPPED_PAUSED);
       paused.forget(taskId);
       retries.delete(taskId);
@@ -621,7 +754,15 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     return { ok: true };
   }
 
-  const retry = (taskId: string): RetryResult => queueRetry(taskId, false);
+  // The user's own action: a planned repair is off, and the counts start anew.
+  const byUser = (taskId: string) => {
+    repairs?.cancel(taskId);
+    resetRepairs(db, taskId);
+  };
+  const retry = (taskId: string): RetryResult => {
+    byUser(taskId);
+    return queueRetry(taskId, false);
+  };
 
   function queueRetry(taskId: string, fixIt: boolean): RetryResult {
     if (closed) return refused(SHUTTING_DOWN);
@@ -647,6 +788,7 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
   function startAgain(task: Task, plan: Plan, fixIt: boolean): Extract<RetryResult, { ok: true }> {
     const { id: taskId } = task;
     retries.set(taskId, fixIt);
+    recordRetryWaiting(db, taskId, fixIt);
     paused.forget(taskId); // a new try instead
     fillFreePlaces();
     if (!retries.has(taskId)) return { ok: true, queued: false };
@@ -661,14 +803,20 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     const read = readNote(text, { mayBeEmpty: true });
     if (!read.ok) return read;
     const { note } = read;
+    byUser(taskId);
     const result = queueRetry(taskId, true);
     // The builder starts after this request, so it reads the note. Only the user's own words are a note.
     if (result.ok) saveUserNote(db, taskId, note);
     return result;
   }
 
+  const giveTo = (taskId: string, agentId: string, seen: SeenTask) => {
+    byUser(taskId);
+    return give(taskId, agentId, seen);
+  };
+
   // Must stay free of any wait: nothing can begin the step between the first look and the saved change.
-  function giveTo(taskId: string, agentId: string, seen: SeenTask): GiveResult {
+  function give(taskId: string, agentId: string, seen: SeenTask, app?: ChangeBy): GiveResult {
     if (closed) return refused(SHUTTING_DOWN);
     const task = getTask(db, taskId);
     if (task === null) return notFound;
@@ -693,14 +841,15 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
       const from = startPoint(db, plan.id, repoOf(plan));
       if (!from.ok) return refused(from.reason);
     }
-    const changed = changeAgent(db, taskId, { to: agentId, name: found.agent.name, seen });
+    const changed = changeAgent(db, taskId, { to: agentId, name: found.agent.name, seen, app });
     if (!changed.ok) return refused(changed.reason);
     if (changed.before === "todo") return { ok: true, startsAnew: false };
     const started = startAgain(getTask(db, taskId)!, plan, retries.get(taskId) ?? false);
     return { ...started, startsAnew: true };
   }
 
-  function check(taskId: string): CheckResult {
+  function check(taskId: string, { byApp = false } = {}): CheckResult {
+    if (!byApp) byUser(taskId);
     if (closed) return refused(SHUTTING_DOWN);
     const task = getTask(db, taskId);
     if (task === null) return notFound;
@@ -725,6 +874,15 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     if (pause !== null) return refusedByPause(pause);
     const project = projectHead(plan.projectDir, config.emptyHooksDir);
     if (!project.ok) return refused(project.reason);
+    // Stuck only because the project had no check: put the finished work on top of one, and check it.
+    if (blocked && latestWorkBlock(db, taskId)?.payload.reason === NO_CHECK_SCRIPT) {
+      const isSafe = !lingering.has(taskId) && !unsafeFolders.has(taskId);
+      try {
+        if (isSafe) moveOntoCheck(db, task, repoOf(plan), checks.scratchDir);
+      } catch (err) {
+        return refused(`no check could be added: ${shortReason(err)}`);
+      }
+    }
     if (blocked) {
       // Going back to 'review' locks the files again, and another task may hold them by now.
       const why = collectedElsewhere(db, task, plan.projectDir);
@@ -981,14 +1139,132 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     ];
   }
 
+  // True if the folder of this task was made by this app and nothing of it can still be running.
+  function isFolderSafe({ id, worktreePath }: Task): boolean {
+    if (worktreePath === null) return true;
+    if (!isOwnFolder(config.worktreesRoot, worktreePath)) return false;
+    return !tryMayStillRun(db, id) && !wasInterrupted(db, id);
+  }
+
+  // A step that was cut off while a builder ran, or waited for one.
+  function resumeCutOff(task: Task, found: Resumed): void {
+    const cut = taskCutOff(db, task)!;
+    if (cut.held !== null) return void (found.held += 1);
+    if (retries.has(task.id) || approvedPlanOf(task) === null) return;
+    // Without its folder here it may belong to another copy of the app, which then goes on with it.
+    const { worktreePath } = task;
+    if (worktreePath !== null && !isOwnFolder(config.worktreesRoot, worktreePath)) return;
+    if (resumesInARow(db, task.id) >= MAX_RESUMES) {
+      holdCutOff(db, task, cut, HELD_STEP);
+      found.held += 1;
+      return;
+    }
+    recordResumed(db, task.id);
+    if (isFolderSafe(task)) knownFolders.add(task.id);
+    paused.add(task.id);
+    found.steps += 1;
+  }
+
+  // Checks that were cut off run again from their start, on the same commit.
+  function resumeChecks(task: Task, found: Resumed): void {
+    const { id } = task;
+    const plan = approvedPlanOf(task);
+    const submitted = latestTaskEvent(db, id, "task_submitted");
+    if (plan === null || submitted?.payload.resumable !== true || running.has(id)) return;
+    if (checksPassed(db, id) || approvedCommit(db, id) !== null) return;
+    const work = latestSubmission(db, id);
+    if (work === null || task.worktreePath === null) return;
+    if (!isOwnFolder(config.worktreesRoot, task.worktreePath)) return;
+    if (resumesInARow(db, id) >= MAX_RESUMES) {
+      const cut = { goOnWith: { kind: "check" }, unproven: false, held: HELD_STEP } as const;
+      changeTaskStatus(db, id, "blocked", { reason: HELD_STEP, details: cutOffPayload(cut) });
+      found.held += 1;
+      return;
+    }
+    recordResumed(db, id);
+    // Only then the agent may go on in its folder, if the checks find something.
+    if (closedCleanly(db, id) && !work.mayStillRun) knownFolders.add(id);
+    startJob(id, (control) => checkWork(id, plan, control));
+    found.checks += 1;
+  }
+
+  function resume(): Resumed {
+    const found: Resumed = { steps: 0, checks: 0, plans: 0, held: 0 };
+    if (closed) return found;
+    // One broken task or plan must not keep the others from going on.
+    const each = <T>(items: T[], work: (item: T) => void) => {
+      for (const item of items) {
+        try {
+          work(item);
+        } catch (err) {
+          console.error(`could not pick up work after the restart: ${shortReason(err)}`);
+        }
+      }
+    };
+    each(listWaitingRetries(db), ({ id, fix: fixIt }) => retries.set(id, fixIt));
+    each(listStartedPlanIds(db), (planId) => {
+      if (planEndedReason(db, planId) !== null || getPlan(db, planId)?.status !== "approved") return;
+      startedPlans.add(planId);
+      forLead.add(planId);
+    });
+    // Given on by the app just before it closed: the new try was not asked for yet.
+    each(listGivenByApp(db), (id) => retries.set(id, false));
+    each(listReviewTasks(db), (task) => resumeChecks(task, found));
+    each(listCutOffTasks(db), (task) => resumeCutOff(task, found));
+    // Paused because of the allowance: they were to go on by themselves, and still do.
+    each(listPausedTasks(db), (task) => {
+      if (!isFolderSafe(task) || approvedPlanOf(task) === null) return;
+      knownFolders.add(task.id);
+      paused.add(task.id);
+    });
+    each([null], () => {
+      const plans = final.resume();
+      found.plans += plans.goingOn;
+      found.held += plans.held;
+    });
+    // Stuck on a project without a check: the app adds one now.
+    each(listBlockedTaskIds(db), (id) => {
+      const task = getTask(db, id);
+      if (task?.statusBeforeBlock !== "review" || approvedPlanOf(task) === null) return;
+      if (latestWorkBlock(db, id)?.payload.reason === NO_CHECK_SCRIPT && check(id).ok) found.checks += 1;
+    });
+    // Repairs that were planned, and steps that ended without a way on just before the app closed.
+    each(listBlockedTaskIds(db), (id) => {
+      if (!repairs?.resume(id)) giveOn(id);
+    });
+    fillFreePlaces();
+    return found;
+  }
+
+  function goOn(taskId: string): CheckResult {
+    if (closed) return refused(SHUTTING_DOWN);
+    const task = getTask(db, taskId);
+    if (task === null) return notFound;
+    const cut = taskCutOff(db, task);
+    if (cut === null) return refused("the step was not cut off, so there is nothing to go on with");
+    const plan = approvedPlanOf(task);
+    if (plan === null) return refused("the task has no approved plan");
+    if (retries.has(taskId) || running.has(taskId)) return refused("it goes on already");
+    recordResumed(db, taskId, true);
+    if (isFolderSafe(task)) knownFolders.add(taskId);
+    paused.add(taskId);
+    fillFreePlaces();
+    const why = paused.refusal(taskId);
+    return why === null ? { ok: true } : refused(why);
+  }
+
   async function stopRunning(): Promise<void> {
     closed = true;
     clearInterval(countTimer);
+    repairs?.close();
     watch.close();
     retries.clear();
     paused.clear();
     const builds = [...running.values()];
-    for (const { control } of builds) stopJob(control);
+    for (const { control } of builds) {
+      control.closing = true;
+      stopJob(control);
+    }
     // Each one settles, at the latest a grace time after the stop (see run-agent.ts).
     await Promise.all([...builds.map((b) => b.done), final.stopRunning()]);
     // A cancel already under way finishes removing its folders before the server goes.
@@ -1002,6 +1278,8 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     retry,
     fix,
     giveTo,
+    autoPick: () => autoPick(db),
+    setAutoPick: (on) => saveAutoPick(db, on),
     cancel,
     check,
     approve,
@@ -1015,11 +1293,19 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
     finishCollecting,
     reviewState,
     pausedView: paused.view,
+    cutOffView: paused.cutOffView,
+    goOn,
+    resume,
     continueAll,
     final,
     running: runningNow,
     waitingRetries: () => retries.size,
     isRetryWaiting: (taskId) => retries.has(taskId),
+    repairing: ({ id, status }) => {
+      if (status !== "blocked" || !(repairs?.isPlanned(id) || (retries.has(id) && openRepair(db, id))))
+        return null;
+      return latestBlockedReason(db, id);
+    },
     stopRunning,
   };
 }
@@ -1027,9 +1313,24 @@ export function createTaskRunner(db: Database, config: BuildConfig): TaskRunner 
 export const RESTART_REASON = "the server restarted while this task was running";
 
 // Call once at startup, before serving. Returns the ids of the tasks it blocked. `worktreesRoot`: this app's own.
+// Those whose builder is certainly gone keep their folder and are picked up by resume(). The others are the
+// user's to decide on, because something may still be working there.
 export function blockTasksFromLastRun(db: Database, worktreesRoot: string): string[] {
   markInterruptedChecks(db);
-  return blockTasksLeftRunning(db, RESTART_REASON, (tasks) => endBuilders(db, worktreesRoot, tasks));
+  return blockTasksLeftRunning(
+    db,
+    RESTART_REASON,
+    (tasks) => {
+      const ended = endBuilders(db, worktreesRoot, tasks);
+      // No agent had started to work, so there is no builder that could still run.
+      for (const task of tasks) if (unfinishedWork(db, task).kind === "start") ended.add(task.id);
+      return ended;
+    },
+    (task) => {
+      const goOnWith = unfinishedWork(db, task);
+      return cutOffPayload({ goOnWith, unproven: unprovenWork(db, task.id), held: null });
+    },
+  );
 }
 
 // Their work would never be used, so builders that are proven to be ours are ended. Gives the ids of the tasks

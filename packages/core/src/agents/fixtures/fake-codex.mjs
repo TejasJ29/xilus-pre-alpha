@@ -101,6 +101,7 @@ function serve() {
     for (let line = lines.shift(); line !== undefined; line = lines.shift()) {
       if (line.long) print("x".repeat(line.long));
       else if (line.many) print(`${JSON.stringify(inThread(line.many[1]))}\n`.repeat(line.many[0]).trimEnd());
+      else if (line.together) print(line.together.map((one) => JSON.stringify(inThread(one))).join("\n"));
       else if (line.call === undefined) print(inThread(line));
       else {
         const [tool, input] = line.call;

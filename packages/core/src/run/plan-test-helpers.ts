@@ -63,6 +63,7 @@ type Options = {
   lead?: ReviewAction[]; // the Lead decides on tasks and answers questions; without it nobody does
   builderPrints?: string; // a file with other output lines for the builder
   agents?: AgentRegistry; // for a test that switches some off
+  repair?: { waitsMs: number[] }; // the app repairs small problems itself
 };
 
 // The project's check: "node check.mjs" (as `npm run check` would run it). It fails when a file in src
@@ -125,6 +126,7 @@ export class World {
     lead,
     builderPrints,
     agents = everyAgent,
+    repair,
   }: Options = {}): TaskRunner {
     const actions = Object.entries(builder).map(([match, files]) => ({ match, write: files }));
     writeFileSync(this.at("builder.json"), JSON.stringify([...builderActions, ...actions]));
@@ -140,6 +142,7 @@ export class World {
     const runner = createTaskRunner(this.db, {
       worktreesRoot: this.root,
       agents,
+      repair,
       command: process.execPath,
       extras: { prefixArgs: fake(builderPrints ?? join(fixtures, "builder.jsonl"), "builder.json") },
       emptyHooksDir: this.planRepo.emptyHooksDir,

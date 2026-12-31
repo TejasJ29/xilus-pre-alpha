@@ -1,7 +1,7 @@
 // The one place the app runs git: argument arrays, no shell, no git settings or repository overrides
 // inherited from the environment, and no program that the settings name, unless the caller asks for the
 // user's filters. The project's checks are code an agent wrote, and they can reach those settings.
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { execFile, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { resolve } from "node:path";
 import { cleanEnv } from "../claude.ts";
@@ -268,4 +268,30 @@ export function git(cwd: string, args: string[], options?: GitOptions): string {
   const result = runGit(cwd, args, options);
   if (result.error || result.status !== 0) throw gitFailed(args, result);
   return result.stdout;
+}
+
+// For a long answer, or bytes that are no text: the rest of the app goes on while git works. The same
+// protections as above, but the user's filters are not switched off. So only for commands that read what git
+// itself stores, or the names of files. After an error `output` is what had come until then.
+export type GitRead = { output: Buffer; error: Error | null };
+export type GitReadOptions = { hooksDir?: string; maxBytes?: number; signal?: AbortSignal };
+
+export async function readGit(cwd: string, args: string[], options: GitReadOptions = {}): Promise<GitRead> {
+  const { hooksDir = DEFAULT_EMPTY_HOOKS_DIR, maxBytes = MAX_GIT_OUTPUT, signal } = options;
+  const settings = [`core.hooksPath=${emptyHooksDir(hooksDir)}`, "core.fsmonitor=false"];
+  return new Promise((resolve) => {
+    execFile(
+      resolveExecutable("git"),
+      [...settings.flatMap((setting) => ["-c", setting]), "-C", cwd, ...args],
+      {
+        encoding: "buffer",
+        shell: false,
+        windowsHide: true,
+        env: { ...gitEnv(), GIT_ALLOW_PROTOCOL: "none" },
+        maxBuffer: maxBytes,
+        signal,
+      },
+      (error, output) => resolve({ output, error }),
+    );
+  });
 }

@@ -3,7 +3,14 @@
 // (task-runner.ts) owns the jobs, folders and places; this only decides.
 import type { AllowancePause } from "../storage/allowance.ts";
 import type { Database } from "../storage/db.ts";
-import { listPausedTasks, taskPause, type GoOnWith, type TaskPause } from "../storage/pauses.ts";
+import {
+  listPausedTasks,
+  taskCutOff,
+  taskPause,
+  waitingWork,
+  type GoOnWith,
+  type Waiting,
+} from "../storage/pauses.ts";
 import type { Plan } from "../storage/plans.ts";
 import { changeTaskStatus, getTask, tryMayStillRun, type Task } from "../storage/tasks.ts";
 import type { BuildConfig } from "./build-task.ts";
@@ -18,6 +25,9 @@ export type PausedView = AllowancePause & {
   goesOn: "by_itself" | "on_continue" | "try_again";
   why: string | null;
 };
+// The same for a step that was cut off because the app closed. "by_itself": it goes on. "on_go_on": it waits
+// for the user's Go on, and `why` says why. "try_again": only a new try helps.
+export type CutOffView = { goesOn: "by_itself" | "on_go_on" | "try_again"; why: string | null };
 // What cannot go on, for the user.
 export type CannotGoOn = { id: string; kind: "task" | "plan"; reason: string };
 
@@ -44,6 +54,11 @@ export type PausedTasks = {
   // Lets those go on that wait for it. Adds the ids of what started.
   start: (started: string[]) => void;
   view: (task: Pick<Task, "id" | "status">) => PausedView | null;
+  cutOffView: (task: Pick<Task, "id" | "status">) => CutOffView | null;
+  // Picks a waiting step up as soon as there is room for it.
+  add: (taskId: string) => void;
+  // Why it could not be picked up, or null.
+  refusal: (taskId: string) => string | null;
   // The user pressed Continue. `fill` starts what can start now.
   continueAll: (fill: () => void) => { goingOn: string[]; cannot: CannotGoOn[] };
 };
@@ -64,7 +79,7 @@ export function createPausedTasks(db: Database, runner: PausedTasksConfig): Paus
   const refusals = new Map<string, NoGoOn>();
 
   // Why the task cannot go on in the folder it has, from what the log and this run of the app know.
-  function noGoOn({ id }: Pick<Task, "id">, { goOnWith, unproven }: TaskPause): NoGoOn | null {
+  function noGoOn({ id }: Pick<Task, "id">, { goOnWith, unproven }: Waiting): NoGoOn | null {
     if (goOnWith.kind === "start" || goOnWith.kind === "check") return null;
     if (unproven) return tryAgain("its agent was stopped before it proved its limits");
     if (tryMayStillRun(db, id) || !runner.isFolderQuiet(id)) {
@@ -74,7 +89,7 @@ export function createPausedTasks(db: Database, runner: PausedTasksConfig): Paus
   }
 
   // The same, and also looks at the agent and the folder.
-  function whyNot(task: Task, pause: TaskPause, plan: Plan): NoGoOn | null {
+  function whyNot(task: Task, pause: Waiting, plan: Plan): NoGoOn | null {
     const { goOnWith } = pause;
     if (goOnWith.kind === "check") return null; // `check` looks itself
     // Half-done work is finished by its agent, also when that is switched off by now. New work is not begun.
@@ -88,7 +103,7 @@ export function createPausedTasks(db: Database, runner: PausedTasksConfig): Paus
   }
 
   // The same try goes on, with the same count of failed rounds. A place must be free.
-  function goOn(task: Task, pause: TaskPause, plan: Plan): NoGoOn | null {
+  function goOn(task: Task, pause: Waiting, plan: Plan): NoGoOn | null {
     const { goOnWith } = pause;
     if (goOnWith.kind === "check") {
       const result = runner.check(task.id);
@@ -114,7 +129,7 @@ export function createPausedTasks(db: Database, runner: PausedTasksConfig): Paus
   function start(started: string[]): void {
     for (const id of goingOn) {
       const task = getTask(db, id);
-      const pause = task === null ? null : taskPause(db, task);
+      const pause = task === null ? null : waitingWork(db, task);
       const plan = task === null ? null : runner.planOf(task);
       if (task === null || pause === null || plan === null) {
         goingOn.delete(id);
@@ -145,6 +160,18 @@ export function createPausedTasks(db: Database, runner: PausedTasksConfig): Paus
     // While its job is still ending, `goingOn` does not have it yet.
     if (goingOn.has(id) || runner.isRunning(id)) return byItself;
     return { ...facts, goesOn: "on_continue", why: null };
+  }
+
+  function cutOffView(task: Pick<Task, "id" | "status">): CutOffView | null {
+    const cut = taskCutOff(db, task);
+    if (cut === null) return null;
+    const { id } = task;
+    const byItself = { goesOn: "by_itself", why: null } as const;
+    if (runner.isRetryWaiting(id)) return byItself;
+    const problem = noGoOn(task, cut) ?? refusals.get(id) ?? null;
+    if (problem !== null) return { goesOn: problem.tryAgain ? "try_again" : "on_go_on", why: problem.why };
+    if (goingOn.has(id) || runner.isRunning(id)) return byItself;
+    return { goesOn: "on_go_on", why: cut.held };
   }
 
   function continueAll(fill: () => void): { goingOn: string[]; cannot: CannotGoOn[] } {
@@ -181,6 +208,12 @@ export function createPausedTasks(db: Database, runner: PausedTasksConfig): Paus
     clear: () => goingOn.clear(),
     start,
     view,
+    cutOffView,
+    add(taskId) {
+      refusals.delete(taskId);
+      goingOn.add(taskId);
+    },
+    refusal: (taskId) => refusals.get(taskId)?.why ?? null,
     continueAll,
   };
 }

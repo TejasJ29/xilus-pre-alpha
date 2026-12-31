@@ -1,9 +1,27 @@
-// What Home shows for each template: icon, hint and example goals. The server decides which exist.
+// What Home shows for each template: picture, hint and example goals. The server decides which exist.
+//
+// A picture is a mosaic of 15 by 13 tiles, one letter for each: on the left as it is, on the right (after two
+// spaces) as it becomes when its card is pointed at. "." is no tile. From light to dark: "w" white, "p" pale
+// iris, "v" iris, "f" the fill of the main button, "d" dark iris, "e" grey, "l" dark grey.
 export const TEMPLATE_LOOKS = [
   {
     id: "web-dev",
     label: "Web dev",
-    icon: "globe",
+    picture: [
+      "eeeeeeeeeeeeeee  eeeeeeeeeeeeeee",
+      "evepeweeeeeeeee  evepeweeeeeeeee",
+      "lllllllllllllll  lllllllllllllll",
+      "lwwwwwlfffffffl  lwwwwwlffffwwfl",
+      "lwwwlllfffffffl  lwwwlllffffwwfl",
+      "lllllllfffffffl  lllllllfffffffl",
+      "leeeellffvfwwfl  leeeellffvffffl",
+      "leeelllfvvvwwfl  leeelllfvvvfvfl",
+      "lllllllvvvvvvvl  lllllllvvvvvvvl",
+      "lvvvlllvvvvvvvl  lwwwlllvvvvvvvl",
+      "lllllllllllllll  lllllllllllllll",
+      "leeeelleeeeeeel  leeeelleeeeeeel",
+      "lllllllllllllll  lllllllllllllll",
+    ],
     shortDesc: "Websites and web apps",
     placeholder:
       "Say what you want in your own words. Example: A website for my bakery with a menu, opening hours and a contact form.",
@@ -16,7 +34,21 @@ export const TEMPLATE_LOOKS = [
   {
     id: "data-science",
     label: "Data science",
-    icon: "bar-chart-3",
+    picture: [
+      "...............  ............ppp",
+      "...............  ............vff",
+      "............ppp  ............vff",
+      "............vff  ....vvv.....vff",
+      "............vff  ....fdd.....vff",
+      "....vvv.....vff  ....fdd.vvv.vff",
+      "....fdd.....vff  ....fdd.fdd.vff",
+      "....fdd.vvv.vff  vvv.fdd.fdd.vff",
+      "vvv.fdd.fdd.vff  fdd.fdd.fdd.vff",
+      "fdd.fdd.fdd.vff  fdd.fdd.fdd.vff",
+      "fdd.fdd.fdd.vff  fdd.fdd.fdd.vff",
+      "fdd.fdd.fdd.vff  fdd.fdd.fdd.vff",
+      "eeeeeeeeeeeeeee  eeeeeeeeeeeeeee",
+    ],
     shortDesc: "Charts, tables and answers from your data",
     placeholder:
       "Say what you want to find out. Example: Read my sales file and show which products sell best each month.",
@@ -29,7 +61,21 @@ export const TEMPLATE_LOOKS = [
   {
     id: "security-tool",
     label: "Security tool",
-    icon: "shield",
+    picture: [
+      "..vvvvvvvvvvv..  ..vvvvvvvvvvv..",
+      "..vfffffddddv..  ..vfffffddddv..",
+      "..vfffwwwdddv..  ..vfffffddddv..",
+      "..vfffwdwdddv..  ..vfffffdddwv..",
+      "..vffwwwwwddv..  ..vfffffddwdv..",
+      "..vffwwfwwddv..  ..vfwfffdwddv..",
+      "..vffwwwwwddv..  ..vffwffwdddv..",
+      "..vfffffddddv..  ..vfffwwddddv..",
+      "...vffffdddv...  ...vffffdddv...",
+      "...vffffdddv...  ...vffffdddv...",
+      "....vfffddv....  ....vfffddv....",
+      ".....vvfvv.....  .....vvfvv.....",
+      ".......v.......  .......v.......",
+    ],
     shortDesc: "Tools that help keep things safe",
     placeholder:
       "Say what you want to protect or check. Example: A tool that tells me how strong a password is.",
@@ -42,7 +88,21 @@ export const TEMPLATE_LOOKS = [
   {
     id: "mobile",
     label: "Mobile",
-    icon: "smartphone",
+    picture: [
+      "...eeeeeeeee...  ...eeeeeeeee...",
+      "...eeellleee...  ...eeellleee...",
+      "...efffffffe...  ...efffffffe...",
+      "...efwwwfffe...  ...efwwwfffe...",
+      "...efffffffe...  ...efffffffe...",
+      "...ellllllle...  ...ellllllle...",
+      "...elelvvvle...  ...elwlvvvle...",
+      "...ellllllle...  ...ellllllle...",
+      "...elelvvlle...  ...elwlvvlle...",
+      "...ellllllle...  ...ellllllle...",
+      "...elelvvvle...  ...elwlvvvle...",
+      "...ellllllle...  ...ellllllle...",
+      "...eeeepeeee...  ...eeeepeeee...",
+    ],
     shortDesc: "Apps for phones",
     placeholder:
       "Say what the app should do. Example: An app where I note what I drink and see my total for the day.",
@@ -55,7 +115,21 @@ export const TEMPLATE_LOOKS = [
   {
     id: "custom",
     label: "Custom",
-    icon: "wrench",
+    picture: [
+      "...www.........  ...............",
+      "...www.........  ...............",
+      "...wwwwww......  ...............",
+      "...wwwwww......  ...............",
+      "...............  ...............",
+      "............vvv  ...www......vvv",
+      "............vvv  ...www......vvv",
+      "eee......vvvvvv  eeewwwwwwvvvvvv",
+      "eee......vvvvvv  eeewwwwwwvvvvvv",
+      "eeeeeefffvvvddd  eeeeeefffvvvddd",
+      "eeeeeefffvvvddd  eeeeeefffvvvddd",
+      "eeefffffffffddd  eeefffffffffddd",
+      "eeefffffffffddd  eeefffffffffddd",
+    ],
     shortDesc: "Anything else",
     placeholder: "Say what you want, in your own words. The Lead will ask about the rest.",
     starters: [
@@ -67,7 +141,21 @@ export const TEMPLATE_LOOKS = [
   {
     id: "just-chat",
     label: "Just chat",
-    icon: "message-square",
+    picture: [
+      ".ffffffffff....  .ffffffffff....",
+      "ffffffffffff...  ffffffffffff...",
+      "ffwwwwwwwwff...  ffwwwwwwwwff...",
+      "ffffffffffff...  ffffffffffff...",
+      "ffwwwwwfffff...  ffwwwwwfffff...",
+      "ffffffffffff...  ffffffffffff...",
+      ".ffffffffff....  .ffffffffff....",
+      "..ff...........  ..ff...........",
+      "..f....eeeeeee.  ..f....vvvvvvv.",
+      "......eeeeeeeee  ......vvvvvvvvv",
+      "......eepepepee  ......vwwwwwwvv",
+      "......eeeeeeeee  ......vvvvvvvvv",
+      ".......eeeeeee.  .......vvvvvvv.",
+    ],
     shortDesc: "Talk first, build nothing",
     placeholder: "Ask anything...",
     starters: [

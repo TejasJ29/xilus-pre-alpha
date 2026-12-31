@@ -42,7 +42,8 @@ function teamRules({ step, questionsLeft }: TeamView): string {
       : `If you cannot go on without knowing something that only a teammate or the Lead can tell you, stop and make your whole answer one question that begins with "QUESTION TO LEAD:" or, for the agent of step 2, "QUESTION TO STEP 2:". Your files are kept, and you go on with the answer. Whoever answers does not see your unfinished files, so say everything they need to know. You have ${questionsLeft} question${questionsLeft === 1 ? "" : "s"} left; ask only what the files cannot tell you.`;
   return `
 ## Your team
-You do step ${step} of a plan. The other steps are done by teammates in their own copies. You cannot reach them yourself: the app passes messages on.
+You do step ${step} of a plan. The Lead is the boss of your team and made the plan. The other steps are done by teammates in their own copies, some of them at the same time as you; they can be AIs of other companies. You cannot reach them yourself: the app passes messages on.
+Do your own step completely and leave theirs to them. Where your work has to fit theirs, keep exactly to the names and formats in your goal and in their notes.
 ${questions}
 If a teammate who starts later must know something about your work, such as a name, a format or how to use it, end your last answer with a line that begins with "NOTE TO TEAM:", or "NOTE TO STEP 2:" for one of them. Leave it out if there is nothing they need. Only the notes of your last answer count: when you correct your work, write again what is still true.
 `;
@@ -52,7 +53,12 @@ function teamData({ others, notes, ownNotes, asked }: TeamView, data: Data): str
   const parts = [
     others.length === 0
       ? ""
-      : data("The other steps:", others.map((o) => `- Step ${o.step} (${o.state}): ${o.goal}`).join("\n")),
+      : data(
+          "The other steps:",
+          others
+            .map((o) => `- Step ${o.step} (${o.state}): ${o.goal} Its files: ${o.files.join(", ")}`)
+            .join("\n"),
+        ),
     ...notes.map(({ from, text }) => data(`Note from ${from}:`, text)),
     ownNotes.length === 0
       ? ""
@@ -73,7 +79,7 @@ ${parts.join("\n")}
 }
 
 const teamFields = ({ others, notes, ownNotes, asked }: TeamView) => [
-  ...others.map(({ goal }) => goal),
+  ...others.flatMap(({ goal, files }) => [goal, ...files]),
   ...notes.map(({ text }) => text),
   ...ownNotes,
   ...asked.flatMap(({ question, answer }) => [question, answer]),

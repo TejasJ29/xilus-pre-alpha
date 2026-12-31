@@ -51,5 +51,7 @@ export function createLeadChatFixture() {
       extras: { prefixArgs },
       ...change,
     });
-  return { ...base, repo, scratchDir, says, startPlan, justChat: base.runner, makeRunner };
+  // The plain chat as after a restart: a new one on the same log.
+  const justChatAgain = () => base.makeRunner();
+  return { ...base, repo, scratchDir, says, startPlan, justChat: base.runner, justChatAgain, makeRunner };
 }

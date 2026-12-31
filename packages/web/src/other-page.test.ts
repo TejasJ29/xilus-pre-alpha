@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { addressWithToken, openOtherPage, STUDIO, TESSERA } from "./other-page.ts";
+import { addressWithToken, goToOtherPage, openOtherPage, STUDIO, TESSERA } from "./other-page.ts";
 
 const token = "A".repeat(43);
 afterEach(() => vi.unstubAllGlobals());
@@ -36,4 +36,11 @@ test("a normal click is left to the browser, one for a new tab takes the token a
     expect(open).toHaveBeenCalledWith(`/studio.html#token=${token}`, "_blank", "noopener");
     expect(assign).not.toHaveBeenCalled();
   }
+});
+
+test("without a link to follow, it goes there by itself", () => {
+  const { assign } = press({ button: 2 });
+  goToOtherPage(STUDIO);
+  expect(assign).toHaveBeenCalledOnce();
+  expect(assign.mock.calls[0]?.[0]).toMatch(/^\/studio\.html(?:#token=|$)/);
 });

@@ -16,6 +16,7 @@ import {
 import type { Plan } from "../storage/plans.ts";
 import { allowedPlaces } from "../storage/secrets.ts";
 import { listPlanTasks, recordReviewCompared, userNotes } from "../storage/tasks.ts";
+import { addedCheck, ADDED_CHECK_NOTE } from "./basic-check.ts";
 import { stopText, type BuildControl } from "./build-task.ts";
 import { askReviewer, CHECKS_FAILED, inReviewCopy, judgeGate } from "./check-steps.ts";
 import type { ChecksConfig } from "./check-work.ts";
@@ -107,11 +108,23 @@ function prepareReview({ db, plan, repo, facts }: PlanCheckJob): Review {
     facts: { planId: plan.id, ...facts },
     plan: {
       goal: plan.goal,
-      tasks: done.map(({ id, goal, acceptanceTest }) => ({
-        goal,
-        acceptanceTest,
-        userNotes: userNotes(db, id),
-      })),
+      tasks: [
+        // So that the reviewer does not take the app's own line for something no step asked for.
+        ...(addedCheck(db, plan.id) === null
+          ? []
+          : [
+              {
+                goal: `${ADDED_CHECK_NOTE} (one "check" script in package.json)`,
+                acceptanceTest: "npm run check",
+                userNotes: [],
+              },
+            ]),
+        ...done.map(({ id, goal, acceptanceTest }) => ({
+          goal,
+          acceptanceTest,
+          userNotes: userNotes(db, id),
+        })),
+      ],
     },
     notSecret: [...new Set(done.flatMap(({ id }) => allowedPlaces(db, id)))],
     cancelledTasks: tasks.filter((task) => task.status === "cancelled").map((task) => task.goal),

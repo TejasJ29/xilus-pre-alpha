@@ -12,15 +12,19 @@ import { pauseText } from "../run/pausing.ts";
 import { sandboxProblem } from "../review/run-review.ts";
 import { runProgram, type RunExtras, type RunResult } from "../runner/run-agent.ts";
 import { modelFor, otherThinker, runReader, type ReaderResult } from "../runner/run-reader.ts";
-import { chatTaskId, listChatEvents, listChatStarts } from "../storage/chats.ts";
+import { chatTaskId, listChatEvents, listChatStarts, type ChatStart } from "../storage/chats.ts";
 import { allowancePause } from "../storage/allowance.ts";
+import { HELD_ANSWER } from "../storage/resume.ts";
 import { filesIn, MAX_FILES_TOLD, type AttachedFile, type Attachments } from "../storage/attachments.ts";
 import type { Database } from "../storage/db.ts";
 import { saveEvent, type NewEvent } from "../storage/events.ts";
+import { listedChats, readChatMarks, saveChatChange, type ChatChange } from "./chat-marks.ts";
 import { buildChatPrompt, type PastTurn } from "./chat-prompt.ts";
+import { createWaitingAnswers, lastQuestions } from "./pick-up.ts";
 
 export const CHAT_MODEL = "sonnet"; // fixed here: a request can never choose it
 export const MAX_CHAT_TEXT = 8000;
+export const APP_CLOSED = "the app was closed";
 export const MAX_RUNNING_CHATS = 2; // each answer uses the user's usage allowance
 export const CHAT_TIME_LIMIT_MS = 5 * 60_000;
 // Small enough that even the worst text (6 bytes a character once escaped) stays under the
@@ -46,7 +50,13 @@ export type Turn = {
   answeredAt: string | null;
 };
 export type Chat = { id: string; state: TurnState; reason: string | null; turns: Turn[] };
-export type ChatSummary = { id: string; title: string; createdAt: string };
+export type ChatSummary = {
+  id: string;
+  title: string;
+  createdAt: string;
+  pinned: boolean;
+  archived: boolean;
+};
 
 export type ChatRefusal =
   { ok: false; kind: "not_found" } | { ok: false; kind: "busy"; reason: string; pausedUntil?: string };
@@ -56,11 +66,15 @@ export type ChatRunner = {
   start: (text: string, files?: AttachedFile[]) => ChatResult;
   send: (chatId: string, text: string, files?: AttachedFile[]) => ChatResult;
   stop: (chatId: string) => ChatResult;
+  change: (chatId: string, change: ChatChange) => ChatResult; // its name, pinned, archived
   get: (chatId: string) => Chat | null;
   list: () => ChatSummary[];
   // What runs now, in words for the user; empty when idle.
   running: () => string[];
-  // Stops every answer and waits until each is saved. After this nothing new starts.
+  // Call once at startup: asks again what was being answered when the app was closed. How many.
+  resume: () => number;
+  // Stops every answer and waits. What was being answered is asked again at the next start. After this
+  // nothing new starts.
   stopRunning: () => Promise<void>;
 };
 
@@ -70,6 +84,7 @@ export type ChatConfig = {
   command?: string; // tests pass a fake program
   extras?: RunExtras;
   timeoutMs?: number; // only tests shorten it
+  again?: number[]; // waits before a question is asked again after the run failed
 };
 
 const notFound = { ok: false, kind: "not_found" } as const;
@@ -182,10 +197,44 @@ type ChatRun = { stop: () => void; done: Promise<ChatEnd> };
 type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
-  const { chatsDir, attachments, command, extras, timeoutMs = CHAT_TIME_LIMIT_MS } = config;
+  const { chatsDir, attachments, command, extras, timeoutMs = CHAT_TIME_LIMIT_MS, again = [] } = config;
   if (!isAbsolute(chatsDir)) throw new Error("chatsDir must be an absolute path");
   const running = new Map<string, Running>();
   let closed = false;
+  const waiting = createWaitingAnswers(db, {
+    canStart: () => !closed && running.size < MAX_RUNNING_CHATS && allowancePause(db) === null,
+    start(chatId) {
+      const turns = readTurns(db, chatId, false);
+      const last = turns.at(-1)!;
+      answer(chatId, last.text, last.files, turns.slice(0, -1), { isAgain: true });
+    },
+    giveUp: (chatId) => saveFailure(chatId, HELD_ANSWER),
+  });
+  // Failed, and about to be asked again by itself.
+  const repeating = new Map<string, ReturnType<typeof setTimeout>>();
+  const isAnswering = (chatId: string) => running.has(chatId) || waiting.has(chatId) || repeating.has(chatId);
+  const tried = new Map<string, number>(); // by chat: how often the present question has failed
+
+  // True if it will be asked again. Not once the app is closing.
+  function repeat(chatId: string): boolean {
+    const n = tried.get(chatId) ?? 0;
+    const wait = again.at(n);
+    if (wait === undefined || closed) return false;
+    tried.set(chatId, n + 1);
+    const timer = setTimeout(() => {
+      repeating.delete(chatId);
+      const turns = readTurns(db, chatId, false);
+      const last = turns.at(-1)!;
+      try {
+        answer(chatId, last.text, last.files, turns.slice(0, -1), { isAgain: true });
+      } catch (err) {
+        console.error(`could not ask chat ${chatId} again: ${clean(String(err), 200)}`);
+      }
+    }, wait);
+    timer.unref();
+    repeating.set(chatId, timer);
+    return true;
+  }
 
   function refusal(): ChatRefusal | null {
     if (closed) return busy("the server is shutting down");
@@ -223,16 +272,22 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
     }
   }
 
-  function answer(chatId: string, text: string, files: AttachedFile[], before: Turn[]): void {
+  // `isAgain`: the question is in the log already.
+  function answer(
+    chatId: string,
+    text: string,
+    files: AttachedFile[],
+    before: Turn[],
+    { isAgain = false } = {},
+  ): void {
+    if (!isAgain) tried.delete(chatId);
     const history: PastTurn[] = before.map((turn) => ({ user: turn.text, assistant: turn.answer }));
     const chatStart = before.length === 0;
     const cwd = makeFolder();
     try {
-      saveEvent(db, {
-        type: "user_prompt",
-        taskId: chatTaskId(chatId),
-        payload: { source: "dashboard", chatId, chatStart, text: clean(text, MAX_STORED_CHARS), files },
-      });
+      const asked = { source: "dashboard", chatId, chatStart, resumable: true };
+      const payload = { ...asked, text: clean(text, MAX_STORED_CHARS), files };
+      if (!isAgain) saveEvent(db, { type: "user_prompt", taskId: chatTaskId(chatId), payload });
     } catch (err) {
       removeFolder(cwd);
       throw err;
@@ -287,12 +342,16 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
 
     const done = run.done
       .then(({ result, problem, refusal }) => {
+        // Nothing is saved: the question is asked again at the next start.
+        if (stopReason === APP_CLOSED) return;
         if (stopReason !== null) return saveFailure(chatId, stopReason);
         const failure = refusal ?? failureOf(result, problem);
         // Claude can refuse in the middle of an answer.
         const pause = failure === null ? null : allowancePause(db);
         if (pause !== null) return saveFailure(chatId, pauseText(pause), pause.until);
-        if (failure !== null) return saveFailure(chatId, failure);
+        // Never after a run that may live on, or that had tools.
+        const canRepeat = !result.mayStillRun && problem === null && refusal === undefined;
+        if (failure !== null) return canRepeat && repeat(chatId) ? undefined : saveFailure(chatId, failure);
         const stored = clean(result.resultText ?? "", MAX_STORED_CHARS);
         saveOutcome(chatId, { type: "agent_message", payload: { chatId, text: stored } });
       })
@@ -301,6 +360,7 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
       .finally(() => {
         running.delete(chatId);
         removeFolder(cwd, own);
+        waiting.drain();
       });
     running.set(chatId, { stop: stopRun, done });
   }
@@ -318,7 +378,7 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
     const checked = checkText(text);
     const turns = readTurns(db, chatId, false);
     if (turns.length === 0) return notFound;
-    if (running.has(chatId)) return busy("the chat is still answering");
+    if (isAnswering(chatId)) return busy("the chat is still answering");
     const refused = refusal();
     if (refused !== null) return refused;
     answer(chatId, checked, files, turns);
@@ -331,27 +391,47 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
       run.stop("stopped by the user");
       return { ok: true, chatId };
     }
+    if (repeating.has(chatId) || waiting.has(chatId)) {
+      clearTimeout(repeating.get(chatId));
+      repeating.delete(chatId);
+      waiting.delete(chatId);
+      saveFailure(chatId, "stopped by the user");
+      return { ok: true, chatId };
+    }
     return listChatEvents(db, chatId).length === 0 ? notFound : busy("the chat is not answering");
   }
 
   function get(chatId: string): Chat | null {
-    const turns = readTurns(db, chatId, running.has(chatId));
+    const turns = readTurns(db, chatId, isAnswering(chatId));
     const last = turns.at(-1);
     return last === undefined ? null : { id: chatId, state: last.state, reason: last.reason, turns };
   }
 
+  function change(chatId: string, changes: ChatChange): ChatResult {
+    if (listChatEvents(db, chatId).length === 0) return notFound;
+    if (changes.archived === true && isAnswering(chatId)) return busy("the chat is still answering");
+    saveChatChange(db, chatTaskId(chatId), chatId, changes);
+    return { ok: true, chatId };
+  }
+
   function list(): ChatSummary[] {
-    return listChatStarts(db, LIST_LIMIT).map(({ chatId, text, timestamp }) => ({
-      id: chatId,
-      title: text.slice(0, TITLE_CHARS),
-      createdAt: timestamp,
-    }));
+    const marksOfTask = readChatMarks(db);
+    const marksOf = ({ chatId }: ChatStart) => marksOfTask(chatTaskId(chatId));
+    const all = listChatStarts(db, Number.MAX_SAFE_INTEGER);
+    return listedChats(all, marksOf, LIST_LIMIT).map((chat) => {
+      const { title, pinned, archived } = marksOf(chat);
+      const { chatId: id, text, timestamp: createdAt } = chat;
+      return { id, title: title ?? text.slice(0, TITLE_CHARS), createdAt, pinned, archived };
+    });
   }
 
   async function stopRunning(): Promise<void> {
     closed = true;
+    waiting.close();
+    for (const timer of repeating.values()) clearTimeout(timer);
+    repeating.clear();
     const runs = [...running.values()];
-    for (const run of runs) run.stop("the app was closed");
+    for (const run of runs) run.stop(APP_CLOSED);
     // runProgram always settles, at the latest a grace time after the stop.
     await Promise.all(runs.map((run) => run.done));
   }
@@ -359,5 +439,7 @@ export function createChatRunner(db: Database, config: ChatConfig): ChatRunner {
   const runningNow = () =>
     running.size === 0 ? [] : [running.size === 1 ? "1 chat" : `${running.size} chats`];
 
-  return { start, send, stop, get, list, running: runningNow, stopRunning };
+  const resume = () => waiting.add(lastQuestions(db, "chat"));
+
+  return { start, send, stop, change, get, list, running: runningNow, resume, stopRunning };
 }

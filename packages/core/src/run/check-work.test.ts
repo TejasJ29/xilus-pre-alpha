@@ -18,6 +18,7 @@ import { claudeAdapter } from "../agents/claude-adapter.ts";
 import { ofAnotherCompany, readyRegistry } from "../agents/test-helpers.ts";
 import { GIT_LIMITS_MS, GitTimeout } from "../gate/git.ts";
 import { git, replaceGitFile } from "../gate/test-helpers.ts";
+import { saveAutoPick } from "../storage/auto-pick.ts";
 import { openDatabase, type Database } from "../storage/db.ts";
 import { listEvents, saveEvent, type EventType } from "../storage/events.ts";
 import { closeProposedPlan, createPlan, markPlanProposed } from "../storage/plans.ts";
@@ -32,6 +33,7 @@ import {
   recordApproval,
   submittedCheckFiles,
   userNotes,
+  recordCheckRun,
 } from "../storage/tasks.ts";
 import { goOnAnyway, recordReadings } from "../storage/allowance.ts";
 import { blockedSecrets } from "../storage/secrets.ts";
@@ -161,6 +163,8 @@ beforeEach(() => {
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "first");
   db = openDatabase(":memory:");
+  // These are about a step that stays with its agent; hand-over.test.ts has the handing on.
+  saveAutoPick(db, false);
   runners = [];
   evilGitRuns.length = 0;
 });
@@ -543,16 +547,12 @@ describe("skills in fix rounds", () => {
 });
 
 describe("checks that give no answer about the work", () => {
-  it.each([
-    ["no package.json", null],
-    ["no check script", '{"scripts":{"test":"x"}}'],
-    ["a package.json that is not JSON", "{"],
-  ])("%s blocks without a fix round, and nothing is run", async (_name, content) => {
-    if (content === null) git(repo, "rm", "-q", "package.json");
-    else writeFileSync(join(repo, "package.json"), content);
-    git(repo, "commit", "-q", "-a", "-m", "no check");
+  // A missing file or script the app adds itself (basic-check.test.ts). This one it may not change.
+  it("a package.json that is not JSON blocks before anything is built", async () => {
+    writeFileSync(join(repo, "package.json"), "{");
+    git(repo, "commit", "-q", "-a", "-m", "broken");
     const { id } = startAlpha([writes("alpha")], [{ log: at("review.log") }]);
-    expect(await blockedBecause(id)).toMatch(/no "check" script in its package\.json/);
+    expect(await blockedBecause(id)).toMatch(/package\.json cannot be read as JSON/);
     expect(getTask(db, id)?.failedReviews).toBe(0);
     expect(lines("gates.log")).toEqual([]);
     expect(lines("review.log")).toEqual([]);
@@ -1541,6 +1541,7 @@ describe("the user's decision", () => {
       await expect.poll(() => lines("gates.log").length, WAIT).toBe(1);
       await first.runner.stopRunning();
       rmSync(at("gate-waits"));
+      recordCheckRun(db, first.id, "running"); // as after a kill: nothing says that the checks were ended
       blockTasksFromLastRun(db, join(dir, "data", "worktrees")); // as the server does when it starts
       const runner = makeRunner([writes("alpha")]);
       runner.check(first.id);

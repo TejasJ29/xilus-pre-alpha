@@ -23,6 +23,7 @@ import {
   type UndoFacts,
 } from "../storage/plan-undo.ts";
 import { getPlan } from "../storage/plans.ts";
+import { MAX_RESUMES, recordResumed, resumesInARow } from "../storage/resume.ts";
 import { stopJob, stopText, type BuildControl } from "./build-task.ts";
 import { gateTrouble } from "./check-steps.ts";
 import type { ChecksConfig } from "./check-work.ts";
@@ -83,6 +84,7 @@ export type PlanUndo = {
   view: (planId: string) => UndoView | null; // null for a plan that is not in main
   running: () => string[];
   recover: () => void; // once at startup, before serving
+  resume: () => number; // once at startup: checks that were cut off run again. How many do.
   stopRunning: () => Promise<void>;
 };
 
@@ -430,6 +432,24 @@ export function createPlanUndo(db: Database, config: UndoConfig): PlanUndo {
     each(listPlansWithOpenUndoCheck(db), tidy);
   }
 
+  function resume(): number {
+    let goingOn = 0;
+    for (const planId of listPlansWithOpenUndoCheck(db)) {
+      try {
+        const repo = repoFor(planId);
+        const went = planEnd(db, planId);
+        if (repo === null || went?.kind !== "merged" || running.has(planId) || config.pauseNow()) continue;
+        const key = `${planLogId(planId)}:undo:${tipOf(repo, went.branch)}`;
+        if (resumesInARow(db, key) >= MAX_RESUMES) continue;
+        recordResumed(db, key);
+        if (check(planId).ok) goingOn += 1;
+      } catch (err) {
+        console.error(`could not check the undo of plan ${planId} again: ${shortReason(err)}`);
+      }
+    }
+    return goingOn;
+  }
+
   async function stopRunning(): Promise<void> {
     closed = true;
     const jobs = [...running.values()];
@@ -437,5 +457,5 @@ export function createPlanUndo(db: Database, config: UndoConfig): PlanUndo {
     await Promise.all(jobs.map((job) => job.done));
   }
 
-  return { check, stopCheck, undo, view, running: () => [...running.keys()], recover, stopRunning };
+  return { check, stopCheck, undo, view, running: () => [...running.keys()], recover, resume, stopRunning };
 }

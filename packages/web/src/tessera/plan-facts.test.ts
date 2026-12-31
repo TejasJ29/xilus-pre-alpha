@@ -43,6 +43,27 @@ describe("who does a step and what it may do", () => {
     expect(fact("Cannot")?.text).toMatch(/Run commands or use the internet/);
   });
 
+  test("files that are usually another builder's get a word, others do not", () => {
+    const role = (id: string, usualFiles: string[]) => ({
+      ...{ id, name: `${id} builder`, description: "d", isAdded: false, skills: [], usualFiles },
+    });
+    const roles = [role("Page", ["src/web/**"]), role("Server", ["src/server/**"])];
+    const noteFor = (allowed_files: string[], by = "Server") =>
+      factsOf(task({ role: by, allowed_files }), choices({ roles })).find(
+        ({ label }) => label === "Look at this",
+      );
+    expect(noteFor(["src/web/a.css", "src/server/b.ts", "menu.html"])).toMatchObject({
+      text: expect.stringContaining("not the Server builder's"),
+      items: ["src/web/a.css (Page builder)"],
+    });
+    expect(noteFor(["src/server/b.ts", "menu.html"])).toBeUndefined();
+    expect(noteFor(["src/**"])).toBeUndefined(); // its own files are among them
+    // An added agent has no usual files.
+    const added = { ...role("Writer", []), isAdded: true };
+    const facts = factsOf(task({ role: "Writer" }), choices({ roles: [...roles, added] }));
+    expect(facts.some(({ label }) => label === "Look at this")).toBe(false);
+  });
+
   test("a step of OpenCode: the code goes to another company, and nothing is said that is only true for Claude", () => {
     const factsWith = (model: string) =>
       factsOf(task({ assigned_agent: "opencode" }), choices({ agents: [opencode(model)] }));

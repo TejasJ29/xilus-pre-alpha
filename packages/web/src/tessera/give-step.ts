@@ -73,6 +73,10 @@ export const giveBody = ({ assignedAgent, status, submittedCommit }: LiveTask, a
 // Where the agent of a step is explained: it is not the one of the approved plan any more.
 export function changeText(change: AgentChange | null | undefined): string | null {
   if (!change) return null;
+  if (change.why) {
+    const had = change.from === null ? "" : ` Before that, ${labelOf(change.from)} had it.`;
+    return `${change.why} Now ${labelOf(change.to)} has it.${had}`;
+  }
   const before = change.from === null ? "" : ` Before that, ${labelOf(change.from)} had it.`;
   return `You gave this step to ${labelOf(change.to)}.${before}`;
 }

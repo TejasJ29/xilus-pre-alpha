@@ -123,6 +123,14 @@ export function removeWorktree(repo: string, path: string, branch: string, confi
   gitIn(repo, ["branch", "-D", branch], hooks);
 }
 
+// A folder and branch that the app began to make and did not finish. No agent has worked there.
+export function removeHalfWorktree(repo: string, path: string, branch: string, config: WorktreeConfig): void {
+  if (!discardWorktree(repo, path, config)) throw new Error("an old half-made folder could not be removed");
+  checkTarget(path, branch, config);
+  const exists = gitIn(repo, ["branch", "--list", branch], config.emptyHooksDir).trim() !== "";
+  if (exists) gitIn(repo, ["branch", "-D", branch], config.emptyHooksDir);
+}
+
 // Removes every link below `folder` (on Windows also junctions), never what it points to, so that
 // no later recursive delete can follow one out of the folder.
 function removeLinks(folder: string): void {

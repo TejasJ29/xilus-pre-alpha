@@ -65,7 +65,7 @@ export function barOf(allowance: Allowance | null, waiting: number, now = Date.n
         ? `${Math.floor(percent)}% of your ${nameOf(window)} allowance is used; your limit is ${limit}%.`
         : `Claude refused to go on. (${nameOf(window)} allowance)`;
     const time = formatUntil(until, now) ?? "an unknown time";
-    return { kind: "paused", text: `Your agents are paused until ${time}. ${cause}` };
+    return { kind: "paused", text: `Your Claude agents are paused until ${time}. ${cause}` };
   }
   if (waiting === 0) return null;
   const work = waiting === 1 ? "1 piece of work is" : `${waiting} pieces of work are`;

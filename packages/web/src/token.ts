@@ -5,7 +5,7 @@ const STORAGE_KEY = "acr-token";
 
 // Shown when the server answers 401: each server start makes a new token, so the page's one is old.
 export const OLD_LINK_TEXT =
-  "The server restarted or the link is old: open the new link printed in the terminal.";
+  "The app was started again, or the link is old: open the new link printed in the terminal.";
 
 export function tokenFromHash(hash: string): string | null {
   const value = new URLSearchParams(hash.replace(/^#/, "")).get("token");
@@ -40,6 +40,14 @@ export function loadToken(): string | null {
   }
   const stored = memoryToken ?? readStored();
   return stored !== null && TOKEN_PATTERN.test(stored) ? stored : null;
+}
+
+// The new link pasted into the same tab only changes the #fragment, so the browser does not load the page
+// again. Then we do: what was typed stays (tessera/drafts.ts).
+export function reloadOnNewLink(): void {
+  window.addEventListener("hashchange", () => {
+    if (tokenFromHash(location.hash) !== null) location.reload();
+  });
 }
 
 // The token of this page, and if this tab keeps it for the next page that is opened in it.

@@ -1,4 +1,4 @@
-// The lines between agents on the canvas: which cards wrote to each other, and what is in that talk.
+// The talks between agents: which steps wrote to each other, and what is in that talk.
 import type { Card, Message, Run } from "./runs.ts";
 
 export type Talk = {

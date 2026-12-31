@@ -177,6 +177,8 @@ describe("database", () => {
         "006_allowance_index.sql",
         "007_plan_team.sql",
         "008_approval_index.sql",
+        "009_decision_index.sql",
+        "010_type_index.sql",
       ]);
       expect(listEvents(second)).toHaveLength(1); // data survived, nothing re-created
       second.close();

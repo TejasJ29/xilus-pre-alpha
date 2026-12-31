@@ -1,0 +1,89 @@
+/* The light look: every name of tessera.css with another colour, so both looks stay one design. As in the dark one,
+   what is nearer to the eye is lighter. look.ts puts it on; light.test.ts measures that all of it can be read.
+   At the end stand the few rules for what only a light page shows. */
+:root[data-look="light"] {
+  color-scheme: light;
+
+  --color-ground: #e9e6f2;
+  --color-surface: #f4f3fa;
+  --color-raised: #faf9fe;
+  --color-lift: #ffffff;
+  --color-press: #e1deee;
+
+  --color-line: #dedce9;
+  --color-edge: #cac5db;
+  --color-edge-lit: #a8a1be;
+
+  --color-bright: #1b152a;
+  --color-bright-lit: #000000;
+  --color-body: #3b354c;
+  --color-soft: #555068;
+  --color-faint: #655f78;
+  --color-ghost: #86809d;
+
+  --color-iris: #7758ee;
+  --color-iris-fill: #6f4df0;
+  --color-iris-lit: #5f3cda;
+  --color-iris-text: #5c3cd2;
+  --color-iris-pale: #4a29b2;
+  --color-on-iris: #ffffff;
+  --color-amber: #984f00;
+  --color-amber-pale: #793e00;
+  --color-rose: #bc1e36;
+  --color-rose-pale: #941328;
+  --color-mint: #106f4c;
+
+  --tint: 48 34 100;
+  --veil-window: rgb(58 44 110 / 0.22);
+  --veil-busy: rgb(255 255 255 / 0.62);
+  --veil-busy-lit: rgb(119 88 238 / 0.35);
+
+  --wash-amber: rgb(255 160 0 / 0.17);
+  --wash-ask: rgb(255 160 0 / 0.12);
+  --wash-rose: rgb(255 59 92 / 0.13);
+  --wash-mint: rgb(0 190 105 / 0.16);
+
+  --shadow-rim: rgb(52 40 96 / 0.1);
+  --shadow-near: rgb(52 40 96 / 0.1);
+  --shadow-far: rgb(52 40 96 / 0.18);
+  --shadow-box: 0 8px 28px -8px rgb(52 40 96 / 0.2);
+  --shadow-card: 0 12px 32px rgb(52 40 96 / 0.16);
+
+  --tile-amber: #c86c00;
+  --tile-rose: #e53556;
+  --tile-mint: #299663;
+  --tile-light: #a68ffb;
+  --tile-loud: #4e28c4;
+  --tile-quiet: #cabdfa;
+  --tile-far: #d0cce0;
+  --tile-empty: #cbc6dd;
+
+  /* Pale figures would go under on a light page. Here they are dark, and their eyes are lit. */
+  --figure-lead: #463c6e;
+  --figure-claude: #54497c;
+  --figure-codex: #6b6484;
+  --figure-opencode: #5f5680;
+  --figure-nose: #cfc8e0;
+  --figure-foot: #8d85a5;
+  --figure-shoe: #3a3352;
+  --eye-idle: #ffffff;
+  --eye-working: #a992ff;
+  --eye-reviewing: #cdbfff;
+  --eye-blocked: #ff7d8a;
+  --eye-done: #6fdca8;
+}
+
+/* A button that is off is half transparent. On a light page its white words would be gone with it. */
+:root[data-look="light"] .btn-main:disabled {
+  opacity: 1;
+  background: var(--color-press);
+  box-shadow: none;
+  color: var(--color-faint);
+}
+
+/* The head of this card lies over the line around it. On a light page that is seen, so the line is outside here. */
+:root[data-look="light"] .canvas-side {
+  box-shadow:
+    0 0 0 1px var(--color-line),
+    var(--shadow-card);
+}

@@ -7,9 +7,16 @@ import type { AgentRegistry, FoundAgent } from "../agents/registry.ts";
 import { placesOf } from "../gate/secret-scan.ts";
 import { runBuilder, type BuilderResult, type RunExtras } from "../runner/run-agent.ts";
 import { pickRecord, SHADOW_AGENT } from "../shadow/pick-skills.ts";
+import { saveBuilderStarting } from "../storage/builder-process.ts";
+import { adviceFor, lastRepair } from "../storage/repairs.ts";
+import { leadLook } from "./lead-look.ts";
+import type { RepairOptions } from "./repair.ts";
+import { saveBuilderLimits, unfinishedWork } from "../storage/resume.ts";
+import { usesClaudeAllowance } from "../agents/claude-adapter.ts";
 import type { AllowancePause } from "../storage/allowance.ts";
 import type { Database } from "../storage/db.ts";
 import {
+  cutOffPayload,
   lastWords,
   newestEventId,
   pausePayload,
@@ -22,20 +29,24 @@ import {
   changeTaskStatus,
   getTask,
   handInUnchanged,
+  planCollected,
   recordTaskStarted,
   setTaskWorkspace,
   tryReport,
   userNotes,
   type Task,
 } from "../storage/tasks.ts";
+import { latestTaskEvent } from "../storage/events.ts";
 import { roleAdvice } from "../templates/roles.ts";
 import { findQuestion, MAX_QUESTIONS } from "../team/read-messages.ts";
 import { saveNotes, saveUnasked, teamView } from "../team/team-view.ts";
-import { addWorktree, gitLinkProblem, readGitLink } from "../worktree.ts";
+import { addWorktree, gitLinkProblem, readGitLink, removeHalfWorktree } from "../worktree.ts";
 import type { AgentCountOptions } from "./agent-count.ts";
 import { buildBuilderPrompt, type BuilderPromptInput } from "./builder-prompt.ts";
 import { pickForTry, recordedSkills, roleOf, type ShadowConfig } from "./builder-skills.ts";
-import { checkFilesOf } from "./check-scripts.ts";
+import { commitCheck, saveAddedCheck } from "./basic-check.ts";
+import { checkFilesOf, hasCheckScript } from "./check-scripts.ts";
+import type { PlanRepo } from "./plan-branch.ts";
 import type { ChecksConfig } from "./check-work.ts";
 import { startPoint } from "./collect-work.ts";
 import { commitWork, NOTHING_CHANGED } from "./commit-work.ts";
@@ -47,7 +58,7 @@ export const BUILD_TIME_LIMIT_MS = 30 * 60_000;
 
 export type BuildConfig = {
   worktreesRoot: string; // absolute; each task gets a folder in it named after its id
-  agents: Pick<AgentRegistry, "find">;
+  agents: Pick<AgentRegistry, "find"> & Partial<Pick<AgentRegistry, "availableIds">>; // the latter: to hand on
   timeoutMs?: number;
   cancelWaitMs?: number; // how long a cancel waits for the builder to end
   // How finished work is checked. Without it nothing is checked: a task then stays in 'review' and
@@ -55,6 +66,7 @@ export type BuildConfig = {
   checks?: ChecksConfig;
   shadow?: ShadowConfig; // only for tests
   agentsAtOnce?: AgentCountOptions;
+  repair?: RepairOptions; // set: the app repairs small problems itself (repair.ts)
   // The rest is only for tests: a fake program instead of the agent's own, and a separate hooks folder.
   command?: string;
   extras?: RunExtras;
@@ -70,13 +82,14 @@ export type BuildControl = {
   stopped: boolean;
   stopAgent: () => void;
   stopReason?: string; // why, if the user asked for it
+  closing?: boolean; // the app is closing: what is cut off is picked up at the next start
   stillRunning?: boolean; // set here when something this job started may still be alive
   phase?: "checking" | "reviewing" | "lead_deciding"; // for a task in 'review'; a whole plan has no "lead_deciding"
   // Set while the Lead decides on the task: the user took the decision back, so only its run (or its
   // correction, while that waits for a free place) is ended. The work itself is not touched.
   endLead?: () => void;
   pauseNow: PauseNow; // see passGate
-  // Ends a builder because the allowance runs low. Not set while anything else runs: a reviewer or a
+  // Ends a builder of Claude because the allowance runs low. Not set while anything else runs: a reviewer or a
   // skill pick is short and may finish, and the project's checks use no allowance.
   pauseAgent?: (pause: AllowancePause) => void;
 };
@@ -109,6 +122,26 @@ function checkLimits(reader: LimitsReader, outputWhole: boolean): LimitsCheck {
 
 export const stopText = (control: BuildControl) => control.stopReason ?? "the builder was stopped";
 
+export const CLOSED_REASON = "the app was closed while this step was running";
+
+// The step's agent may not run. Another one may be able to do it (hand-over.ts).
+export class AgentUnusable extends Error {}
+
+// The agent left everything as it was although the checks or the reviewer want something else.
+class StuckInFix extends Error {}
+
+// Saved with the block of a step that another agent may solve.
+export type HandOverWhy = "failed_rounds" | "agent_unusable";
+
+// The app closed while a builder ran. `unproven`: see TaskPause.
+class AppClosed extends Error {
+  readonly unproven: boolean;
+  constructor(unproven: boolean) {
+    super(CLOSED_REASON);
+    this.unproven = unproven;
+  }
+}
+
 function runProblem(result: BuilderResult, limits: LimitsCheck, control: BuildControl): string | null {
   if (control.stopReason !== undefined) return control.stopReason;
   if (result.timedOut) return "the builder ran out of time";
@@ -117,7 +150,13 @@ function runProblem(result: BuilderResult, limits: LimitsCheck, control: BuildCo
   if (limits.kind === "broken") return limits.reason;
   // A program that never started has no proof either; "did not finish" is the clearer reason.
   if (result.exitCode !== 0) return "the builder did not finish cleanly";
-  if (result.isError) return "the builder reported an error";
+  if (result.isError) {
+    // No new try can help with that.
+    const isSignIn =
+      /not (logged|signed) in|please (log|sign) in|\/login|authentication|invalid api key|401/i;
+    const said = result.resultText ?? "";
+    return isSignIn.test(said) ? "the agent is not signed in" : "the builder reported an error";
+  }
   if (limits.kind !== "kept") return limits.reason;
   return result.resultText === null ? "the builder gave no final answer" : null;
 }
@@ -154,9 +193,13 @@ function agentOf(
   options?: { isUnderWay: boolean },
 ): UsableAgent {
   const found = agents.find(assignedAgent, options);
-  if (!found.ok) throw new Error(found.reason);
+  if (!found.ok) throw new AgentUnusable(found.reason);
   return found;
 }
+
+// Claude's allowance holds only Claude's agents back.
+const pauseFor = (adapter: UsableAgent["adapter"], control: BuildControl): PauseNow =>
+  usesClaudeAllowance(adapter) ? control.pauseNow : () => null;
 
 type RunJob = Omit<BuilderPromptInput, "lastWords" | "team"> & AgainJob & { task: Task };
 
@@ -213,7 +256,11 @@ async function runOnce(
   const earlier = job.fix?.from === "user" ? notes.slice(0, -1) : notes;
   const said = wasPaused ? lastWords(db, task) : undefined;
   // Not in a fix round: that has findings of its own.
-  const lastTry = job.fix === undefined ? (tryReport(db, task.id) ?? undefined) : undefined;
+  const advice = adviceFor(db, task.id);
+  const report = [tryReport(db, task.id), advice === null ? null : `What the Lead advises:\n${advice}`]
+    .filter((part) => part !== null)
+    .join("\n\n");
+  const lastTry = job.fix === undefined && report !== "" ? report : undefined;
   const prompt = buildBuilderPrompt({
     ...job,
     userNotes: earlier,
@@ -223,7 +270,22 @@ async function runOnce(
   });
   const reader = adapter.createReader();
   const startsAfter = newestEventId(db);
-  passGate(control.pauseNow, goOnWith);
+  const pauseNow = pauseFor(adapter, control);
+  passGate(pauseNow, goOnWith);
+  // Noted as soon as it is shown, so that it is also known after the app died.
+  let isProven = false;
+  const watched = {
+    ...reader,
+    read(line: Parameters<typeof reader.read>[0]) {
+      const events = reader.read(line);
+      if (!isProven && reader.limits?.().kind === "kept") {
+        isProven = true;
+        saveBuilderLimits(db, task.id);
+      }
+      return events;
+    },
+  };
+  saveBuilderStarting(db, task.id);
   const run = runBuilder(
     db,
     {
@@ -237,16 +299,18 @@ async function runOnce(
         return now.ok ? null : now.reason;
       },
     },
-    { adapter, job: { prompt, cwd: worktreePath, model: agent.model }, reader },
+    { adapter, job: { prompt, cwd: worktreePath, model: agent.model }, reader: watched },
     config.command ?? adapter.program,
     config.extras,
   );
   control.stopAgent = () => run.stop();
   const stoppedFor: { pause: AllowancePause | null } = { pause: null };
-  control.pauseAgent = (pause) => {
-    stoppedFor.pause = pause;
-    run.stop(pauseText(pause));
-  };
+  if (usesClaudeAllowance(adapter)) {
+    control.pauseAgent = (pause) => {
+      stoppedFor.pause = pause;
+      run.stop(pauseText(pause));
+    };
+  }
   const result = await run.done;
   control.pauseAgent = undefined;
   // Never set back: what an earlier run left behind may still be there.
@@ -255,12 +319,23 @@ async function runOnce(
   // control is checked too: runBuilder ignores a stop that comes just after the program ended.
   const limits = checkLimits(reader, result.outputWhole);
   const problem = runProblem(result, limits, control);
+  // Not during a pause: then it waits as a paused one, below.
+  const isPause = () => pauseNow() !== null || stoppedFor.pause !== null;
+  if (problem !== null && control.closing && control.stopReason === undefined && !isPause()) {
+    // An agent that broke its limits never goes on, also when the app closed at the same moment.
+    if (limits.kind === "broken") throw new Error(limits.reason);
+    const unproven = limits.kind !== "kept" && usedToolSince(db, task.id, agent.id, startsAfter);
+    if (result.refusal === null) throw new AppClosed(unproven);
+  }
   if (problem !== null) {
     // Claude can also refuse by itself, in the middle of a run. The user's own stop comes first, and an
     // agent that broke its limits never goes on.
+    // Refused because it was switched off while it was at work: that another agent can solve.
+    const isOff = result.refusal !== null && !config.agents.find(task.assignedAgent, { isUnderWay: true }).ok;
+    if (control.stopReason === undefined && isOff) throw new AgentUnusable(problem);
     if (control.stopReason !== undefined || result.refusal !== null) throw new Error(problem);
     if (limits.kind === "broken") throw new Error(stoppedFor.pause === null ? problem : limits.reason);
-    const pause = control.pauseNow() ?? stoppedFor.pause;
+    const pause = pauseNow() ?? stoppedFor.pause;
     if (pause === null) throw new Error(problem);
     const unproven = limits.kind !== "kept" && usedToolSince(db, task.id, agent.id, startsAfter);
     throw new AllowancePaused(pause, goOnWith, unproven);
@@ -301,14 +376,39 @@ export function submitWork(
     // between the two (isLeftToUser in ask-for-decision.ts).
     const forLead = goOnWith.kind === "fix" && goOnWith.from === "lead" && reason === NOTHING_CHANGED;
     if (forLead && handInUnchanged(db, task.id, stillRunningNote(control))) return;
-    if (secrets === undefined) throw new Error(reason);
+    const isStuck =
+      reason === NOTHING_CHANGED &&
+      goOnWith.kind === "fix" &&
+      (goOnWith.from === "checks" || goOnWith.from === "reviewer");
+    if (secrets === undefined) throw isStuck ? new StuckInFix(reason) : new Error(reason);
     const values = secrets.flatMap((secret) => secret.values);
     throw new SecretsFound(reason, secretsPayload(placesOf(secrets), values, goOnWith));
   }
   // work.files is everything since the first base commit, also after a fix round.
   const checkFiles = checkFilesOf({ projectDir: worktreePath, emptyHooksDir }, baseCommit, work.files);
-  const details = { baseCommit, commit: work.commit, fileCount: work.files.length, checkFiles };
+  const facts = { baseCommit, commit: work.commit, fileCount: work.files.length, checkFiles };
+  const details = { ...facts, resumable: true }; // its checks go on after a restart
   changeTaskStatus(db, task.id, "review", { details: { ...details, ...stillRunningNote(control) } });
+}
+
+// True when this try is a repair for which the Lead shall look first, and has not yet.
+const openLook = (db: Database, id: string) =>
+  lastRepair(db, id)?.look === true && adviceFor(db, id) === null;
+
+// The commit this step starts from: `from`, or the app's own on top of it that adds a check script.
+function withBasicCheck(
+  db: Database,
+  { checks }: BuildConfig,
+  { planId }: Task,
+  repo: PlanRepo,
+  from: string,
+): string {
+  if (!checks || planId === null || planCollected(db, planId) !== null) return from;
+  if (hasCheckScript(repo, from)) return from;
+  const commit = commitCheck(repo, from, checks.scratchDir);
+  if (commit === null) return from;
+  saveAddedCheck(db, repo, planId, { commit, base: from });
+  return commit;
 }
 
 // Everything between 'claimed' and 'review'. Throws with a readable reason when it cannot go on.
@@ -321,25 +421,27 @@ async function build(
   attempt: number,
 ): Promise<void> {
   if (control.stopped) throw new Error(stopText(control));
-  agentOf(config, task); // before the pick, which would be for nothing
+  const { adapter } = agentOf(config, task); // before the pick, which would be for nothing
+  const pauseNow = pauseFor(adapter, control);
   const { worktreesRoot, emptyHooksDir } = config;
   const branch = branchFor(task.id, attempt);
   const worktreePath = join(worktreesRoot, folderName(task.id, attempt));
   const from = startPoint(db, task.planId, { projectDir, emptyHooksDir });
   if (!from.ok) throw new Error(from.reason);
-  const baseCommit = from.commit;
+  // Before the first step is built, so that no work is wasted on a project whose work cannot be checked.
+  const baseCommit = withBasicCheck(db, config, task, { projectDir, emptyHooksDir }, from.commit);
   // Before the worktree is made: a stop during the pick then leaves nothing behind. The pick runs in
   // the place this task already has, so it adds no agent to the limit.
   const role = roleOf(db, task);
-  passGate(control.pauseNow, { kind: "start" });
+  passGate(pauseNow, { kind: "start" });
   const pick = await pickForTry({
     db,
     task,
     role,
     shadowDir: join(dirname(worktreesRoot), "shadow"),
     shadow: config.shadow,
-    // Switched off by the user, or Claude cannot be started here: then it must not run either.
-    switchedOff: !config.agents.find(SHADOW_AGENT).ok,
+    // Switched off by the user, or Claude cannot be started here or has to rest: then it must not run either.
+    switchedOff: !config.agents.find(SHADOW_AGENT).ok || control.pauseNow() !== null,
     onStart: (stop) => (control.stopAgent = stop),
   });
   if (pick.mayStillRun) {
@@ -348,14 +450,24 @@ async function build(
     throw new Error(`${why}the agent that picks skills, or something it started, may still be running`);
   }
   if (control.stopped) throw new Error(stopText(control));
+  // The same problem as before: the Lead looks once, so that this try differs.
+  if (config.checks && openLook(db, task.id)) {
+    const wentWrong = tryReport(db, task.id) ?? "the last try did not work";
+    await leadLook(db, config.checks, control, task, baseCommit, wentWrong, emptyHooksDir);
+    if (control.stopped) throw new Error(stopText(control));
+  }
   // Before the folder is made: then there is nothing to keep.
-  passGate(control.pauseNow, { kind: "start" });
+  passGate(pauseNow, { kind: "start" });
   // The pick can take a minute: the user may have switched the agent off meanwhile, or chosen another model.
   const found = agentOf(config, task);
   const { skills } = pick;
   const skillText = roleAdvice(role, skills);
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- the app's own data folder, checked by the task runner
   mkdirSync(worktreesRoot, { recursive: true });
+  // The app can have closed while this folder was being made. No agent has worked in it then.
+  // Only for a step that goes on: a folder or branch of this try is then left from that half-made start.
+  const isGoingOn = latestTaskEvent(db, task.id, "task_unblocked")?.payload.continued === true;
+  if (isGoingOn) removeHalfWorktree(projectDir, worktreePath, branch, { worktreesRoot, emptyHooksDir });
   addWorktree(projectDir, worktreePath, branch, { worktreesRoot, emptyHooksDir }, baseCommit);
   setTaskWorkspace(db, task.id, { branch, worktreePath });
   const gitLink = readGitLink(worktreePath); // read now, before any agent can touch it
@@ -408,13 +520,30 @@ export async function settle(
     await work();
     return getTask(db, task.id)?.status === "review";
   } catch (err) {
-    const reason = shortReason(err);
+    let reason = shortReason(err);
     try {
-      const status = getTask(db, task.id)?.status;
-      if (status === "claimed" || status === "working") {
+      const now = getTask(db, task.id);
+      if (now?.status === "claimed" || now?.status === "working") {
         const paused = err instanceof AllowancePaused ? pausePayload(err.pause) : {};
         const secrets = err instanceof SecretsFound ? err.payload : {};
-        const details = { ...paused, ...secrets, ...stillRunningNote(control) };
+        // Cut off by closing the app, and nothing of it is left: its folder is picked up later.
+        const isCutOff =
+          control.closing === true &&
+          control.stopReason === undefined &&
+          !control.stillRunning &&
+          (err instanceof AppClosed || reason === stopText(control));
+        const unproven = err instanceof AppClosed && err.unproven;
+        const goOnWith = unfinishedWork(db, now);
+        const cutOff = isCutOff ? cutOffPayload({ goOnWith, unproven, held: null }) : {};
+        if (isCutOff) reason = CLOSED_REASON;
+        const handOverWhy: HandOverWhy | null =
+          err instanceof AgentUnusable
+            ? "agent_unusable"
+            : err instanceof StuckInFix
+              ? "failed_rounds"
+              : null;
+        const handOver = handOverWhy === null ? {} : { handOver: handOverWhy };
+        const details = { ...paused, ...secrets, ...cutOff, ...handOver, ...stillRunningNote(control) };
         changeTaskStatus(db, task.id, "blocked", { reason, details });
       }
     } catch (saveErr) {

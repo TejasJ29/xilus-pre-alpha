@@ -75,12 +75,13 @@ function computerFits({ totalMemory, processors }: Computer): Count {
   ]);
 }
 
-function allowanceFits({ allowance, usesClaude = true }: CountFacts, spare: number): Count {
+// The allowance limits only Claude's agents: those of other companies work beside them.
+function allowanceFits({ allowance, usesClaude = true, others = 0 }: CountFacts, spare: number): Count {
   if (!usesClaude) return { agents: MOST_AGENTS, why: "most" };
   const { windows, limits } = allowance;
   // Claude does not always report both windows, so one is enough.
   const known = windows.filter(({ percent }) => percent !== null);
-  if (known.length === 0) return { agents: WITHOUT_READING, why: "allowance_unknown" };
+  if (known.length === 0) return { agents: WITHOUT_READING + others, why: "allowance_unknown" };
   const counts = known.map(({ window, percent }) => {
     // eslint-disable-next-line security/detect-object-injection -- one of two names
     const left = (limits[window] ?? 100) - percent! - spare;
@@ -88,7 +89,7 @@ function allowanceFits({ allowance, usesClaude = true }: CountFacts, spare: numb
     const step = FEWER_WHEN_LEFT[window].find(([below]) => left < below);
     return step?.[1] ?? MOST_AGENTS;
   });
-  return { agents: Math.min(...counts), why: "allowance" };
+  return { agents: Math.min(...counts) + others, why: "allowance" };
 }
 
 export type CountFacts = {
@@ -96,6 +97,7 @@ export type CountFacts = {
   allowance: Pick<Allowance, "windows" | "limits">;
   working: number; // agents that work now
   usesClaude?: boolean; // false: its allowance does not matter
+  others?: number; // agents of other companies among those that work, or are about to
 };
 
 // `toGoUp`: only what also fits with something to spare.
@@ -130,6 +132,7 @@ export type AgentCount = {
 
 export type AgentCountOptions = {
   usesClaude?: () => boolean;
+  others?: () => number; // set by the task runner
   // Only for tests.
   setting?: AgentsSetting; // until the user chooses one, in place of "auto"
   computer?: () => Computer;
@@ -142,7 +145,8 @@ export function createAgentCount(db: Database, options: AgentCountOptions = {}):
 
   function lookAuto(working: number): Count {
     const usesClaude = options.usesClaude?.() ?? true;
-    const facts = { computer: computer(), allowance: readAllowance(db), working, usesClaude };
+    const others = options.others?.() ?? 0;
+    const facts = { computer: computer(), allowance: readAllowance(db), working, usesClaude, others };
     const down = automaticCount(facts);
     const up = automaticCount(facts, true);
     if (last === null || last.agents >= down.agents) return down;

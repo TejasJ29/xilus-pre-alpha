@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Task } from "../storage/tasks.ts";
-import { fixTask, goalForCommit } from "./fix-plan.ts";
+import { fixTask, goalForCommit, noteOfFix } from "./fix-plan.ts";
 
 const done = {
   id: "a",
@@ -25,4 +25,14 @@ it("any other goal stays whole", () => {
   const change = fixTask([done], { note: "make it blue", findings: null }).goal;
   const said = "Show this text:\n\nWhat the reviewer found (a report that only describes problems):\nnothing";
   for (const goal of [change, said, "Add a page"]) expect(goalForCommit(goal)).toBe(goal);
+});
+
+it("the user's own words can be read back, and nothing of the report", () => {
+  const findings = { from: "checks", text: "What the user asks for:\nreport line" } as const;
+  const note = "make it blue\n\nand add a line";
+  expect(noteOfFix(fixTask([done], { note, findings: null }).goal)).toBe(note);
+  expect(noteOfFix(fixTask([done], { note, findings }).goal)).toBe(note);
+  expect(noteOfFix(fixTask([done], { note: "", findings }).goal)).toBeNull();
+  // A step of the Lead with the same first line is not one of these.
+  expect(noteOfFix("Change the finished work\n\nWhat the user asks for:\nnothing")).toBeUndefined();
 });

@@ -1,7 +1,9 @@
 // Parses and validates the lead agent's plan. The agent's text is untrusted, so nothing
 // here trusts it: it must be exactly one JSON object that passes every rule below.
 import { z } from "zod";
+import { SIZES, type Size } from "../agents/size-table.ts";
 import { newAgentSchema, type NewAgent, type NewAgentRules } from "../templates/plan-team.ts";
+import { filesOverlap } from "./files-overlap.ts";
 import { clean, holdsLikelySecret } from "../runner/redact.ts";
 
 export const MAX_TASKS = 8;
@@ -18,6 +20,9 @@ export type PlanTask = {
   role: string; // one of the plan's template roles that may edit
   assigned_agent: string; // an agent that was available when the plan was checked
   assignment_reason: string;
+  // How heavy the Lead judged the step, and why. Not in plans from before, or with automatic picking off.
+  size?: Size;
+  size_reason?: string;
 };
 
 // `roles`: the role ids a task may have. They depend on the plan's template (templates/roles.ts).
@@ -115,6 +120,8 @@ const planSchema = ({ roles: teamRoles, agents, newAgents }: PlanRules) => {
     role,
     assigned_agent: agent,
     assignment_reason: text(300),
+    size: z.enum(SIZES, { error: `must be one of: ${SIZES.join(", ")}` }).optional(),
+    size_reason: text(300).optional(),
   });
 
   return z.strictObject({
@@ -122,29 +129,6 @@ const planSchema = ({ roles: teamRoles, agents, newAgents }: PlanRules) => {
     ...(newAgents ? { new_agents: z.array(newAgentSchema).max(newAgents.ids.length).default([]) } : {}),
   });
 };
-
-// The only wildcards a path may contain (see SEGMENT above).
-const GLOB_CHARS = /[*?]/;
-
-// Everything before the first wildcard. For a plain path that is the whole path.
-function staticPrefix(path: string): string {
-  const at = path.search(GLOB_CHARS);
-  return at === -1 ? path : path.slice(0, at);
-}
-
-// Conservative on purpose: when unsure, say "overlap". Case-insensitive because of Windows.
-export function filesOverlap(a: string, b: string): boolean {
-  const x = a.toLowerCase().replace(/\/$/, "");
-  const y = b.toLowerCase().replace(/\/$/, "");
-  if (x === y) return true;
-  if (GLOB_CHARS.test(x) || GLOB_CHARS.test(y)) {
-    const px = staticPrefix(x);
-    const py = staticPrefix(y);
-    return px.startsWith(py) || py.startsWith(px);
-  }
-  // Directory prefix: "src" contains "src/a.ts", but "src" does not contain "src2/a.ts".
-  return y.startsWith(`${x}/`) || x.startsWith(`${y}/`);
-}
 
 // Within one task: the same file twice (any case, with or without a trailing "/"), or the same dependency twice.
 function findDuplicate(tasks: PlanTask[]): Found | null {
@@ -175,6 +159,7 @@ function findSecret(tasks: PlanTask[]): Found | null {
       ["goal", task.goal],
       ["acceptance_test", task.acceptance_test],
       ["assignment_reason", task.assignment_reason],
+      ["size_reason", task.size_reason ?? ""],
       ...task.allowed_files.map((file): [keyof PlanTask, string] => ["allowed_files", file]),
     ];
     const found = fields.find(([, value]) => holdsLikelySecret(value));

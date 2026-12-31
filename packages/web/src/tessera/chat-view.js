@@ -3,76 +3,88 @@
 // from the server never disturbs someone who is typing. Everything from the server goes through escapeHtml.
 import { announcement, MAX_CHAT_TEXT } from "./chat.ts";
 import { composerHtml, fileHtml, updatePlanMode } from "./composer.js";
-import { escapeHtml, isReducedMotion, renderPixelMascot } from "./design.js";
+import { asStart, escapeHtml, isReducedMotion, renderPixelMascot } from "./design.js";
+import { draw } from "./draw.js";
 import { markdownHtml } from "./markdown.ts";
+import { tileSign } from "./tiles.js";
 
-const TONES = {
-  busy: ["bg-[#8B5CF6] animate-pulse", "text-[#C4B5FD]"],
-  waits: ["bg-[#F59E0B]", "text-[#FBBF24]"],
-  done: ["bg-[#22C55E]", "text-[#4ADE80]"],
-  problem: ["bg-[#EF4444]", "text-[#F87171]"],
-  quiet: ["bg-[#52525B]", "text-[#A1A1AA]"],
-};
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]";
-const BUTTON = `rounded-full border border-[#2E2E35] bg-[#1B1B1F] px-3.5 py-1.5 text-xs font-medium text-[#E4E4E7] transition-all duration-150 active:scale-[0.97] hover:border-[#8B5CF6]/60 hover:text-[#F4F4F5] disabled:opacity-50 ${FOCUS}`;
-const MAIN_BUTTON = `rounded-full border border-[#8B5CF6] bg-[#8B5CF6] px-4 py-1.5 text-xs font-medium text-white transition-all duration-150 active:scale-[0.97] hover:bg-[#A78BFA] disabled:opacity-50 ${FOCUS}`;
-
-const dot = (tone) => `<span class="h-2 w-2 shrink-0 ${TONES[tone][0]}"></span>`;
+const SIGNS = { busy: "working", waits: "needs", done: "done", problem: "blocked", quiet: "waiting" };
 
 function drawButtons(buttons, card, isBusy) {
   return buttons
     .map(
       ({ op, label, main, taskId }) =>
-        `<button type="button" data-action="chat-op" data-op="${op}" data-run-id="${escapeHtml(card?.planId ?? "")}" data-task-id="${escapeHtml(taskId ?? "")}" data-revision="${card?.revision ?? ""}" ${isBusy(card?.planId, taskId) && op !== "change" ? "disabled" : ""} class="${main ? MAIN_BUTTON : BUTTON}">${escapeHtml(label)}</button>`,
+        `<button type="button" data-key="${escapeHtml(`${op}-${taskId ?? ""}`)}" data-action="chat-op" data-op="${op}" data-run-id="${escapeHtml(card?.planId ?? "")}" data-task-id="${escapeHtml(taskId ?? "")}" data-revision="${card?.revision ?? ""}" ${isBusy(card?.planId, taskId) && op !== "change" ? "disabled" : ""} class="btn ${main ? "btn-main" : ""}">${escapeHtml(label)}</button>`,
     )
     .join("");
 }
 
-const drawProblem = (text) =>
-  `<p class="rounded-[5px] border border-[#EF4444]/30 bg-[#EF4444]/10 px-3 py-2 text-xs leading-relaxed break-words whitespace-pre-wrap text-[#FCA5A5]">${escapeHtml(text)}</p>`;
+const drawProblem = (text) => `<p class="note note-bad whitespace-pre-wrap">${escapeHtml(asStart(text))}</p>`;
 
 // Text of the Lead can be long: here only its beginning, the window that the button opens has all of it.
 const drawAsks = (text) =>
-  `<div class="ml-6.5 rounded-[5px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 px-3 py-2 text-xs leading-relaxed text-[#FDE68A]"><p class="line-clamp-4 break-words whitespace-pre-line"><strong class="font-medium text-[#FBBF24]">You decide:</strong> ${escapeHtml(text.replace(/\n\s*\n/g, "\n"))}</p></div>`;
+  `<div class="note note-warn"><p class="line-clamp-4 whitespace-pre-line"><strong class="font-medium text-amber">You decide.</strong> ${escapeHtml(text.replace(/\n\s*\n/g, "\n"))}</p></div>`;
+
+const isUsers = ({ tone }) => tone === "problem" || tone === "waits";
 
 function drawStep(step, index, card, isBusy) {
   const buttons = drawButtons(step.buttons, card, isBusy);
+  const isOpen = isUsers(step) || step.problem !== null;
   return `
-    <li class="space-y-2 py-2">
-      <div class="flex items-start gap-2.5">
-        <span class="mt-px w-4 shrink-0 font-mono text-[11px] text-[#71717A]">${index + 1}</span>
-        <div class="min-w-0 flex-1">
-          <div class="text-xs leading-snug break-words text-[#E4E4E7]">${escapeHtml(step.title)}</div>
-          ${step.status ? `<div class="mt-1 flex items-center gap-1.5 text-[11px] ${TONES[step.tone][1]}">${dot(step.tone)}<span>${escapeHtml(step.status)}</span></div>` : ""}
-        </div>
-        ${step.problem ? "" : `<div class="flex shrink-0 gap-1.5">${buttons}</div>`}
+    <li data-key="step-${index}" class="plan-step ${isOpen ? "is-open" : ""}">
+      <div class="plan-line">
+        ${step.status === "" ? `<span class="plan-number">${index + 1}</span>` : tileSign(SIGNS[step.tone])}
+        <span class="min-w-0 flex-1 break-words">${escapeHtml(step.title)}</span>
+        ${step.status ? `<span class="plan-status">${escapeHtml(step.status)}</span>` : ""}
+        ${isOpen || buttons === "" ? "" : `<span class="plan-hover">${buttons}</span>`}
       </div>
       ${step.asks ? drawAsks(step.asks) : ""}
-      ${step.problem ? `${drawProblem(step.problem)}<div class="flex flex-wrap gap-1.5">${buttons}</div>` : ""}
+      ${step.problem ? drawProblem(step.problem) : ""}
+      ${isOpen && buttons ? `<div class="plan-buttons">${buttons}</div>` : ""}
     </li>`;
 }
 
-function drawPlan(card, { isBusy, canvasRunId }) {
-  // A chat can have led to more than one piece of work; the canvas shows one of them.
-  const isElsewhere = card.planId !== null && card.steps.length > 0 && card.planId !== canvasRunId;
+// Beside the board the steps are there already: here only the way to those that want the user.
+const drawPointer = (step) =>
+  `<button type="button" data-action="show-task" data-task-id="${escapeHtml(step.id)}" class="row -mx-2 w-[calc(100%+1rem)]">${tileSign(SIGNS[step.tone])}<span class="min-w-0 flex-1 truncate">${escapeHtml(step.title)}</span><i data-lucide="chevron-right"></i></button>`;
+
+function drawSteps(card, isBeside, isBusy) {
+  if (card.steps.length === 0) return "";
+  if (!isBeside)
+    return `<ol class="plan-steps">${card.steps.map((step, index) => drawStep(step, index, card, isBusy)).join("")}</ol>`;
+  return card.steps
+    .filter((step) => isUsers(step) && step.id)
+    .map(drawPointer)
+    .join("");
+}
+
+function drawPlan(card, { isBusy, boardRunId, guess }) {
+  // A chat can have led to more than one piece of work; the board shows one of them.
+  const isOnBoard = card.planId !== null && card.planId === boardRunId;
+  const isElsewhere = card.planId !== null && card.steps.length > 0 && !isOnBoard;
   const buttons =
     drawButtons(card.buttons, card, isBusy) +
     (isElsewhere
-      ? drawButtons([{ op: "show-run", label: "Show agents", main: false, taskId: null }], card, () => false)
+      ? drawButtons(
+          [{ op: "show-run", label: "Show the steps", main: false, taskId: null }],
+          card,
+          () => false,
+        )
       : "");
+  const canStart = card.buttons.some(({ op }) => op === "start-plan");
+  const expected = canStart ? guess(card.steps.length) : null;
+  const agents = card.newAgents.map(
+    (a) => `<li><strong>${escapeHtml(a.name)}</strong> ${escapeHtml(a.description)}</li>`,
+  );
   return `
-    <section aria-label="${escapeHtml(card.title)}" class="overflow-hidden rounded-2xl border ${card.tone === "waits" ? "border-[#F59E0B]/40" : "border-[#27272A]"} bg-[#131316]">
-      <header class="border-b border-[#232328] px-4 py-3">
-        <h3 class="text-sm font-medium text-[#F4F4F5]">${escapeHtml(card.title)}</h3>
-        <div class="mt-1 flex items-center gap-1.5 text-[11px] ${TONES[card.tone][1]}">${dot(card.tone)}<span>${escapeHtml(card.status)}</span></div>
-      </header>
-      <div class="space-y-3.5 px-4 py-3.5">
-        ${card.draft ? `<div class="chat-text">${draftHtml(card.draft)}</div>` : `<ul class="space-y-1.5">${card.summary.map((line) => `<li class="flex gap-2 text-xs leading-relaxed text-[#D4D4D8]"><i data-lucide="check-circle-2" class="mt-[3px] h-3 w-3 shrink-0 text-[#A78BFA]"></i><span class="min-w-0 break-words">${escapeHtml(line)}</span></li>`).join("")}</ul>`}
-        ${card.newAgents.length > 0 ? `<div data-new-agents><h4 class="font-pixel text-[9px] tracking-widest text-[#71717A] uppercase">New agents for this project</h4><ul class="mt-1.5 space-y-1.5">${card.newAgents.map((a) => `<li class="min-w-0 text-xs leading-relaxed break-words text-[#A1A1AA]"><strong class="font-medium text-[#F4F4F5]">${escapeHtml(a.name)}</strong>: ${escapeHtml(a.description)}</li>`).join("")}</ul></div>` : ""}
-        ${card.steps.length > 0 ? `<div><h4 class="font-pixel text-[9px] tracking-widest text-[#71717A] uppercase">Steps</h4><ol class="divide-y divide-[#1F1F23]">${card.steps.map((step, index) => drawStep(step, index, card, isBusy)).join("")}</ol></div>` : ""}
-        ${card.problem ? drawProblem(card.problem) : ""}
-        ${buttons ? `<div class="flex flex-wrap gap-2">${buttons}</div>` : ""}
-      </div>
+    <section aria-label="${escapeHtml(card.title)}" class="plan plan-${card.tone}">
+      <header>${tileSign(SIGNS[card.tone], { size: 19 })}<div><h3>${escapeHtml(card.title)}</h3><p>${escapeHtml(card.status)}</p></div></header>
+      ${card.draft ? `<div class="chat-text">${draftHtml(card.draft)}</div>` : card.summary.length === 0 ? "" : `<ul class="plan-summary">${card.summary.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`}
+      ${agents.length > 0 ? `<div data-new-agents><h4>New agents for this project</h4><ul class="plan-agents">${agents.join("")}</ul></div>` : ""}
+      ${drawSteps(card, isOnBoard, isBusy)}
+      ${card.problem ? drawProblem(card.problem) : ""}
+      ${expected === null ? "" : `<p class="plan-guess">${escapeHtml(expected)}</p>`}
+      ${buttons ? `<div class="plan-buttons">${buttons}</div>` : ""}
     </section>`;
 }
 
@@ -84,14 +96,19 @@ const draftHtml = (text) =>
 
 // Who answers: the Lead, or in "Just chat" the AI (just-chat.js).
 const LEAD = { name: "Lead", figure: "Lead" };
-const COPY = `<button type="button" data-action="chat-copy" aria-label="Copy this answer" title="Copy" class="chat-tool flex h-7 w-7 items-center justify-center rounded-lg text-[#A1A1AA] hover:bg-[#1F1F23] hover:text-[#F4F4F5] ${FOCUS}"><i data-lucide="copy" class="h-3.5 w-3.5"></i></button>`;
+const COPY = `<button type="button" data-action="chat-copy" aria-label="Copy" title="Copy" class="icon-btn chat-tool"><i data-lucide="copy"></i></button>`;
 
 function drawItem(item, options) {
   const { speaker = LEAD } = options;
   switch (item.kind) {
+    case "waiting":
     case "user": {
       const files = (item.files ?? []).map((file) => fileHtml(file)).join("");
-      return `<div class="flex flex-col items-end gap-2 pl-12"><span class="sr-only">You:</span>${files ? `<div class="flex flex-wrap justify-end gap-2">${files}</div>` : ""}<div class="max-w-full rounded-[20px] bg-[#232329] px-4 py-2.5 text-[15px] leading-6 break-words whitespace-pre-wrap text-[#F4F4F5]">${escapeHtml(item.text)}</div></div>`;
+      const isWaiting = item.kind === "waiting";
+      const under = isWaiting
+        ? `<p class="flex items-center gap-1 text-xs text-faint">Goes out after this answer<button type="button" data-action="chat-take-back" class="btn btn-sm btn-quiet">Take it back</button></p>`
+        : COPY;
+      return `<div class="group/answer chat-mine flex flex-col items-end gap-2 pl-12"><span class="sr-only">You:</span>${files ? `<div class="flex flex-wrap justify-end gap-2">${files}</div>` : ""}<div data-answer class="max-w-full rounded-2xl px-4 py-2.5 text-[15px] leading-6 break-words whitespace-pre-wrap ${isWaiting ? "border border-dashed border-edge text-soft" : "bg-lift text-bright"}">${escapeHtml(item.text)}</div>${under}</div>`;
     }
     case "answering":
       return `<div class="flex h-8 items-center gap-2.5">${renderPixelMascot(speaker.figure, "working", 26)}<span class="chat-thinking text-sm">Thinking...</span></div>`;
@@ -99,23 +116,23 @@ function drawItem(item, options) {
       const choices = item.choices
         .map(
           (choice) =>
-            `<button type="button" data-action="chat-choice" data-text="${escapeHtml(choice)}" ${options.isSending ? "disabled" : ""} class="max-w-full rounded-2xl border border-[#8B5CF6]/45 bg-[#8B5CF6]/8 px-3.5 py-2 text-left text-[13px] break-words text-[#DDD6FE] transition-all duration-150 active:scale-[0.98] hover:border-[#8B5CF6] hover:bg-[#8B5CF6]/20 disabled:opacity-50 ${FOCUS}">${escapeHtml(choice)}</button>`,
+            `<button type="button" data-action="chat-choice" data-text="${escapeHtml(choice)}" ${options.isSending ? "disabled" : ""} class="btn chat-choice">${escapeHtml(choice)}</button>`,
         )
         .join("");
-      return `<div class="group/answer"><span class="sr-only">${speaker.name}: </span><div class="chat-text" data-answer>${markdownHtml(item.text)}</div>
+      return `<div class="group/answer chat-answer"><span class="sr-only">${speaker.name}: </span><div class="chat-text" data-answer>${markdownHtml(item.text)}</div>
         ${choices ? `<div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Answers you can pick">${choices}</div>` : ""}
-        <div class="mt-1 -ml-1.5 flex opacity-0 transition-opacity duration-150 group-focus-within/answer:opacity-100 group-hover/answer:opacity-100">${COPY}</div></div>`;
+        ${COPY}</div>`;
     }
     case "fix": {
       const card = { planId: item.planId };
-      return `<section aria-label="What will be fixed" class="space-y-3 rounded-2xl border border-[#2A2A30] bg-[#131316] px-4 py-3.5">
-        <h3 class="text-[13px] font-medium text-[#F4F4F5]">What will be fixed</h3>
-        <p class="text-xs leading-relaxed break-words whitespace-pre-wrap text-[#D4D4D8]">${escapeHtml(item.note)}</p>
-        ${item.button ? `<div class="flex gap-2">${drawButtons([item.button], card, options.isBusy)}</div>` : `<p class="text-[11px] text-[#A1A1AA]">Nothing to start here now. The card of the work shows how far it is.</p>`}
+      return `<section aria-label="What will be fixed" class="plan">
+        <h3>What will be fixed</h3>
+        <p class="whitespace-pre-wrap text-body">${escapeHtml(item.note)}</p>
+        ${item.button ? `<div class="plan-buttons">${drawButtons([item.button], card, options.isBusy)}</div>` : `<p class="text-xs text-faint">Nothing to start here now. The card of the work shows how far it is.</p>`}
       </section>`;
     }
     case "problem":
-      return `${drawProblem(item.text)}<div class="mt-2.5 flex gap-2">${drawButtons(item.buttons, null, () => options.isSending)}</div>`;
+      return `${drawProblem(item.text)}<div class="plan-buttons mt-3">${drawButtons(item.buttons, null, () => options.isSending)}</div>`;
     default:
       return drawPlan(item.card, options);
   }
@@ -129,24 +146,26 @@ const LEAD_SHELL = {
   send: "chat-send", // the actions of its two buttons
   stop: "chat-stop",
   plan: { isOn: false, action: "chat-plan-mode" },
+  // Two parts, so that a narrow window breaks the line between them.
+  hint: '<span class="inline-block">AI can make mistakes.</span> <span class="inline-block">Use / for commands, @ for files.</span>',
 };
 export function renderChatShell(draft, shell = LEAD_SHELL) {
-  const { label, box, placeholder, ...rest } = shell;
-  const area = `<textarea id="chat-input" rows="1" maxlength="${MAX_CHAT_TEXT}" aria-label="${box}" aria-describedby="chat-hint" placeholder="${placeholder}" class="block max-h-52 min-h-11 w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[15px] leading-6 text-[#F4F4F5] placeholder-[#8A8A93] focus:outline-none">${escapeHtml(draft)}</textarea>`;
+  const { label, box, placeholder, hint, ...rest } = shell;
+  const area = `<textarea id="chat-input" rows="1" maxlength="${MAX_CHAT_TEXT}" aria-label="${box}" aria-describedby="chat-hint" placeholder="${placeholder}" class="block max-h-52 min-h-11 w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[15px] leading-6 text-bright placeholder:text-faint focus:outline-none">${escapeHtml(draft)}</textarea>`;
   return `
     <div class="relative min-h-0 flex-1">
-      <div id="chat-log" role="log" aria-live="off" aria-label="${label}" tabindex="0" class="h-full overflow-y-auto ${FOCUS}">
+      <div id="chat-log" role="log" aria-live="off" aria-label="${label}" tabindex="0" class="h-full overflow-y-auto">
         <div id="chat-items" class="mx-auto w-full max-w-[740px] space-y-6 px-5 pt-6 pb-10"></div>
       </div>
       <div class="chat-fade pointer-events-none absolute inset-x-0 bottom-0 h-8" aria-hidden="true"></div>
-      <button id="chat-down" type="button" data-action="chat-down" aria-label="Go to the newest message" class="chat-down absolute bottom-3 left-1/2 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-[#3F3F46] bg-[#1B1B1F] text-[#F4F4F5] shadow-lg hover:bg-[#27272A] ${FOCUS}"><i data-lucide="arrow-down" class="h-4 w-4"></i></button>
+      <button id="chat-down" type="button" data-action="chat-down" aria-label="Go to the newest message" class="chat-down absolute bottom-3 left-1/2 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-[10px] bg-lift text-body shadow-window hover:bg-press"><i data-lucide="arrow-down" class="h-4 w-4"></i></button>
     </div>
     <p id="chat-announce" role="status" aria-live="polite" class="sr-only"></p>
     <div class="shrink-0 px-4 pb-3">
       <div class="mx-auto w-full max-w-[740px]">
-        <p id="chat-problem" role="alert" class="mb-2 hidden px-2 text-xs text-[#F87171]"></p>
+        <p id="chat-problem" role="alert" class="mb-2 hidden px-2 text-ui text-rose"></p>
         ${composerHtml({ box: area, ...rest })}
-        <p id="chat-hint" class="mt-2 text-center text-[11px] text-[#8A8A93]">AI can make mistakes. Enter sends, Shift+Enter makes a new line.</p>
+        <p id="chat-hint" class="mt-2 text-center text-xs text-faint">${hint}</p>
       </div>
     </div>`;
 }
@@ -154,16 +173,6 @@ export function renderChatShell(draft, shell = LEAD_SHELL) {
 export function fitInput(input) {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
-}
-
-const drawn = new WeakMap(); // the text an element was drawn from, to leave it alone while that is the same
-
-// Finds the same button again after its card was drawn anew, so the keyboard does not lose its place.
-function sameButton(root, before) {
-  const keys = ["action", "op", "runId", "taskId", "text"];
-  return [...root.querySelectorAll("button")].find((el) =>
-    keys.every((key) => el.dataset[key] === before.dataset[key]),
-  );
 }
 
 const WORD_MS = 16;
@@ -237,14 +246,13 @@ export function updateChat(items, options) {
       if (!wasEmpty || options.isFirst) el.className = "chat-in";
     }
     if (mount.children[index] !== el) mount.insertBefore(el, mount.children[index] ?? null);
-    const html = drawItem(item, options);
-    if (drawn.get(el) === html) return;
-    const focused = el.contains(document.activeElement) ? document.activeElement : null;
-    el.innerHTML = html;
-    drawn.set(el, html);
+    const focused = el.contains(document.activeElement);
+    if (!draw(el, drawItem(item, options))) return;
     hasChanged = true;
     if (isNew && !wasEmpty && item.kind === "lead") reveal(el.querySelector("[data-answer]"));
-    if (focused) (sameButton(el, focused) ?? log).focus({ preventScroll: true });
+    // Its button is gone, or switched off while the app is at work: the keyboard stays in the chat.
+    const active = document.activeElement;
+    if (focused && (!el.contains(active) || active.disabled)) log.focus({ preventScroll: true });
   });
   for (const el of old.values()) el.remove();
   if (options.toEnd || (hasChanged && wasAtEnd)) log.scrollTop = log.scrollHeight;
@@ -254,8 +262,12 @@ export function updateChat(items, options) {
   const news = announcement(items, options.speaker?.name);
   if (live.textContent !== news) live.textContent = news;
 
-  document.getElementById("chat-send").classList.toggle("hidden", options.isAnswering);
   document.getElementById("chat-stop").classList.toggle("hidden", !options.isAnswering);
+  document.getElementById("composer").dataset.sendFor = !options.isAnswering
+    ? "now"
+    : options.canWait
+      ? "later"
+      : "nobody";
   updateSend(options.isSending);
   updatePlanMode(options.planMode ?? false);
   const problem = document.getElementById("chat-problem");
@@ -270,6 +282,11 @@ export function updateSend(isSending) {
   const input = document.getElementById("chat-input");
   const hasFiles = document.getElementById("composer-files").childElementCount > 0;
   const isUploading = document.querySelector("#composer .chat-uploading") !== null;
-  document.getElementById("chat-send").disabled =
-    isSending || isUploading || (input.value.trim() === "" && !hasFiles);
+  const isEmpty = input.value.trim() === "" && !hasFiles;
+  const { sendFor } = document.getElementById("composer").dataset;
+  const send = document.getElementById("chat-send");
+  send.disabled = isSending || isUploading || isEmpty;
+  // While the Lead answers there is only Stop, until something is written that can wait.
+  send.classList.toggle("hidden", sendFor === "nobody" || (sendFor === "later" && isEmpty));
+  send.title = sendFor === "later" ? "Send after this answer" : "Send";
 }

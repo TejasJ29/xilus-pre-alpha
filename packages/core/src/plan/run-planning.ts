@@ -1,8 +1,12 @@
 // Asks a read-only lead agent to turn a goal into a task plan, validates the answer hard,
 // and stores it as a "proposed" plan. It never creates tasks or starts anything: approval is a later task.
-import { mkdirSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { AgentOffer } from "../agents/registry.ts";
+import { shareOut } from "../agents/share-out.ts";
+import { pickForSize } from "../agents/size-table.ts";
+import { autoPick } from "../storage/auto-pick.ts";
 import { replaceOlderPlans } from "../chat/lead-chat-store.ts";
 import { sandboxProblem } from "../review/run-review.ts";
 import { pauseText } from "../run/pausing.ts";
@@ -19,7 +23,8 @@ import { createPlan, getPlan, markPlanFailed, markPlanProposed, type Plan } from
 import { newAgentRules, type NewAgent, type PlanTeam } from "../templates/plan-team.ts";
 import { buildRoleIds, listBuildRoles } from "../templates/roles.ts";
 import { buildPlanAgainPrompt, buildPlanPrompt } from "./plan-prompt.ts";
-import { parsePlanText } from "./validate-plan.ts";
+import { ruleFor } from "../run/reasons.ts";
+import { parsePlanText, type PlanTask } from "./validate-plan.ts";
 
 export const PLAN_MODELS = ["opus", "sonnet", "haiku"] as const;
 const MODEL_NAME = /^[a-z0-9][\w.-]{0,60}$/i;
@@ -45,6 +50,11 @@ export type PlanningExtras = Pick<StartExtras, "prefixArgs"> & {
   // An absolute folder of the app. With it, the lead studies a copy of the project's newest commit there
   // and not the project folder, which can hold files that are in no commit, such as .env.
   scratchDir?: string;
+  // True once the app is closing. A run that is stopped then leaves the plan 'planning': the next start
+  // makes it (resume).
+  isClosing?: () => boolean;
+  // Waits before the lead is asked again after it crashed, ran out of time or gave no usable answer.
+  again?: number[];
 };
 
 // Stored when the outcome itself could not be saved (for example the database was busy or full).
@@ -126,12 +136,21 @@ export async function executePlan(
   command?: string,
   extras: PlanningExtras = {},
 ): Promise<Plan> {
-  const { timeoutMs = TIME_LIMIT_MS, onStart, scratchDir, ...startExtras } = extras;
+  const {
+    timeoutMs = TIME_LIMIT_MS,
+    onStart,
+    scratchDir,
+    isClosing = () => false,
+    again = [],
+    ...startExtras
+  } = extras;
   const pause = allowancePause(db);
   if (pause !== null) return savePlanEnd(db, plan, { ok: false, reason: pauseText(pause) }, pause);
   let folder: ReturnType<typeof leadFolder>;
   try {
-    folder = leadFolder(plan, scratchDir);
+    // A folder of its own for every run: one of an earlier run can still be there, or even be in use.
+    const isUsed = scratchDir !== undefined && existsSync(join(scratchDir, `lead-${plan.id}`));
+    folder = leadFolder({ id: isUsed ? randomUUID() : plan.id, projectDir: plan.projectDir }, scratchDir);
   } catch (err) {
     const why = clean(err instanceof Error ? err.message : String(err), 200);
     return savePlanEnd(db, plan, { ok: false, reason: `no copy of the project could be made: ${why}` });
@@ -169,7 +188,8 @@ export async function executePlan(
     roles: roles.map((role) => role.id),
     agents: offer.agents.map((agent) => agent.id),
   };
-  const prompt = buildPlanPrompt(plan.goal, roles, offer, newAgents);
+  const bySize = autoPick(db);
+  const prompt = buildPlanPrompt(plan.goal, roles, offer, newAgents, bySize);
 
   let result = await askLead(prompt);
   let failure = leadFailure(result);
@@ -186,8 +206,21 @@ export async function executePlan(
     failure = leadFailure(result);
     check = failure === null ? parsePlanText(result.resultText, rules) : null;
   }
+  // A problem of the run, not of the goal: a little later it often works.
+  for (const wait of again) {
+    const isDone = check?.ok === true || stopRequested || result.stopped || isClosing();
+    if (isDone || result.mayStillRun || allowancePause(db) !== null) break;
+    if (ruleFor(check?.ok === false ? check.reason : (failure ?? "")).cause === "sign-in") break;
+    if (result.init !== null && sandboxProblem(result.init) !== null) break;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    if (stopRequested || isClosing()) break;
+    result = await askLead(prompt);
+    failure = leadFailure(result);
+    check = failure === null ? parsePlanText(result.resultText, rules) : null;
+  }
   if (result.mayStillRun) console.error(`kept ${folder.cwd}: the lead may still use it`);
   else folder.remove();
+  if (isClosing() && (result.stopped || stopRequested)) return plan;
 
   // Claude can refuse in the middle of the run. A lead with tools it must not have stays a failure.
   const isOther = result.stopped || (result.init !== null && sandboxProblem(result.init) !== null);
@@ -195,7 +228,41 @@ export async function executePlan(
   if (refusedFor !== null) {
     return savePlanEnd(db, plan, { ok: false, reason: pauseText(refusedFor) }, refusedFor);
   }
+  if (bySize && check?.ok)
+    check = {
+      ...check,
+      tasks: sharedOut(
+        plan.goal,
+        check.tasks.map((task) => bySizeOf(task, rules.agents)),
+        offer,
+      ),
+    };
   return savePlanEnd(db, plan, check ?? { ok: false, reason: failure ?? "unknown problem" });
+}
+
+// Plain code has the last word on who fits the size the Lead judged.
+function bySizeOf(task: PlanTask, available: string[]): PlanTask {
+  if (task.size === undefined) return task;
+  const agent = pickForSize(task.size, task.assigned_agent, available);
+  if (agent === task.assigned_agent) return task;
+  const reason = `The app picked it, because this is a ${task.size} step.`;
+  return { ...task, assigned_agent: agent, assignment_reason: reason };
+}
+
+// The user may have said who should do it, and only the Lead understands that.
+const NAMES_AN_AI = /claude|anthropic|codex|openai|chatgpt|opencode/i;
+
+// Nobody stands idle while another company's agents have several steps to do at the same time.
+function sharedOut(goal: string, tasks: PlanTask[], { agents }: AgentOffer): PlanTask[] {
+  if (NAMES_AN_AI.test(goal)) return tasks;
+  const changes = shareOut(tasks, agents);
+  return tasks.map((task) => {
+    const agent = changes.get(task.id);
+    if (agent === undefined) return task;
+    const reason =
+      "The app picked it, so that agents of different companies work on the plan at the same time.";
+    return { ...task, assigned_agent: agent, assignment_reason: reason };
+  });
 }
 
 // A crash, a stop, a time-out or an error result means no trustworthy plan, whatever the text says.

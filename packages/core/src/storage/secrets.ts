@@ -83,6 +83,14 @@ export function allowedIn(db: Database, taskId: string): (value: string) => bool
   return (value) => allowed.some(({ salt, marks }) => marks.includes(markOf(value, salt)));
 }
 
+// The same over all tasks: what goes to GitHub is the work of many of them.
+export function allowedAnywhere(db: Database): (value: string) => boolean {
+  const allowed = listEvents(db, { type: "secrets_allowed", limit: 10_000 }).map(
+    ({ payload }) => payload as unknown as Marks,
+  );
+  return (value) => allowed.some(({ salt, marks }) => marks.includes(markOf(value, salt)));
+}
+
 // Where it was, for the reviewer, who would otherwise refuse the work for the same reason. Agents choose
 // the names of files, so this is data.
 export function allowedPlaces(db: Database, taskId: string): string[] {

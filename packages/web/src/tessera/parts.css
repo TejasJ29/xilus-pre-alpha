@@ -1,0 +1,1522 @@
+/* The parts of the page: frame, sidebar, first page, steps, windows. The names and rules are in DESIGN.md. */
+
+/* ---- The frame: a dark edge with the sidebar, and one lit page on it. */
+.shell {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--color-ground);
+}
+.page {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  margin: 8px 8px 8px 0;
+  border-radius: 12px;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-line);
+}
+.top {
+  display: flex;
+  height: 46px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 18px;
+}
+.top-title {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-bright);
+}
+.top-project {
+  flex-shrink: 0;
+  color: var(--color-faint);
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 10px 8px;
+  padding: 7px 8px 7px 14px;
+  border-radius: 9px;
+  background: var(--color-raised);
+  line-height: 1.45;
+}
+
+/* ---- The sidebar */
+.side {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  flex-direction: column;
+  padding: 8px;
+}
+.side-folded {
+  width: 48px;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 0;
+  > .is-on {
+    background: rgb(var(--tint) / 0.075);
+    color: var(--color-bright);
+  }
+}
+.side-head {
+  display: flex;
+  height: 38px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 6px;
+}
+.side-logo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--color-bright);
+}
+.side-top {
+  flex-shrink: 0;
+  padding-top: 8px;
+}
+.side-keys {
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--color-ghost);
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  color: var(--color-body);
+}
+.key-row > dd {
+  display: flex;
+  gap: 4px;
+}
+.key-title {
+  padding: 14px 0 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-faint);
+}
+.key-title:first-child {
+  padding-top: 0;
+}
+.key {
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--color-press);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: center;
+  color: var(--color-bright);
+}
+.side-list {
+  flex: 1;
+  min-height: 60px;
+  overflow-y: auto;
+  margin: 6px 0;
+}
+/* A chat in the list, with its own button for more. */
+.side-item {
+  position: relative;
+  > .side-more {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 24px;
+    height: 24px;
+    opacity: 0;
+  }
+  &:is(:hover, :has(:focus-visible), :has([aria-expanded="true"])) {
+    > .side-more {
+      opacity: 1;
+    }
+    > .row {
+      padding-right: 32px;
+    }
+    > .row:not([aria-current="true"]) {
+      background: rgb(var(--tint) / 0.045);
+      color: var(--color-bright);
+    }
+  }
+}
+/* A finger cannot point. */
+@media (hover: none) {
+  .side-item > .side-more {
+    opacity: 1;
+  }
+  .side-item > .row:has(+ .side-more) {
+    padding-right: 32px;
+  }
+}
+.side-rename {
+  min-width: 0;
+  flex: 1;
+  margin-block: -2px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--color-ground);
+  color: var(--color-bright);
+}
+.side-menu {
+  position: fixed;
+  z-index: 50;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--color-lift);
+  box-shadow: var(--shadow-window);
+}
+.side-archived {
+  margin-top: 10px;
+  color: var(--color-faint);
+}
+.side-title {
+  padding: 14px 8px 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-faint);
+}
+.side-note {
+  padding: 14px 8px;
+  font-size: 12px;
+  color: var(--color-faint);
+}
+.side-foot {
+  flex-shrink: 0;
+}
+.side .side-other {
+  width: auto;
+  gap: 4px;
+  color: var(--color-faint);
+  > svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+.side-aside {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-faint);
+  &.text-amber {
+    color: var(--color-amber);
+  }
+}
+.row > svg.side-turn {
+  width: 13px;
+  height: 13px;
+  color: var(--color-faint);
+  transition: rotate 200ms var(--ease-out);
+}
+[aria-expanded="true"] > svg.side-turn {
+  rotate: 90deg;
+}
+.row > svg.side-warn {
+  color: var(--color-amber);
+}
+.side-inside {
+  margin: 2px 0 8px 8px;
+  padding: 4px 4px 4px 12px;
+  border-left: 1px solid var(--color-edge);
+  animation: comeDown 200ms var(--ease-out);
+  &[hidden] {
+    display: none;
+  }
+}
+.side-projects {
+  display: flex;
+  max-height: 36vh;
+  flex-direction: column;
+  padding-left: 6px;
+}
+.side-usage {
+  max-height: min(15rem, 26vh);
+  overflow-y: auto;
+  > * + * {
+    margin-top: 14px;
+  }
+}
+.side-github {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0 1px 8px;
+  color: var(--color-soft);
+}
+.side-git {
+  max-height: 22vh;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+.side-steps {
+  margin: 0 8px 6px 24px;
+  list-style: decimal;
+  font-size: 12px;
+  color: var(--color-faint);
+}
+.meter {
+  display: grid;
+  grid-template-columns: 1fr 76px 30px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-soft);
+}
+.meter-number {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.tile-bar {
+  display: flex;
+  gap: 2px;
+  > span {
+    height: 5px;
+    flex: 1;
+    background: var(--color-press);
+    transition: background-color 300ms ease;
+  }
+  > .is-on {
+    background: var(--color-iris);
+  }
+}
+.meter.is-full {
+  color: var(--color-amber);
+  .is-on {
+    background: var(--tile-amber);
+  }
+}
+
+/* ---- The signs of 5 by 5 tiles (tiles.js). The tiles stay, so one sign turns into the next. */
+.tile {
+  fill: currentColor;
+  opacity: 0;
+  transition:
+    opacity 260ms ease,
+    fill 260ms ease;
+  &.is-on {
+    opacity: 1;
+  }
+}
+.t1 {
+  transition-delay: 20ms;
+}
+.t2 {
+  transition-delay: 40ms;
+}
+.t3 {
+  transition-delay: 60ms;
+}
+.t4 {
+  transition-delay: 80ms;
+}
+.t5 {
+  transition-delay: 100ms;
+}
+.t6 {
+  transition-delay: 120ms;
+}
+.t7 {
+  transition-delay: 140ms;
+}
+.t8 {
+  transition-delay: 160ms;
+}
+.sign {
+  color: var(--color-ghost);
+}
+.sign-waiting,
+.sign-cancelled {
+  color: var(--color-ghost);
+}
+.sign-talk {
+  color: var(--color-ghost);
+}
+.sign-done {
+  color: var(--color-faint);
+}
+.sign-needs {
+  color: var(--tile-amber);
+}
+.sign-blocked {
+  color: var(--tile-rose);
+}
+.sign-working,
+.sign-checking,
+.sign-reviewing {
+  color: var(--color-iris);
+}
+
+/* At work: the tiles glimmer, each in its own time. Checks go through it line by line, a reviewer reads. */
+@keyframes glimmer {
+  0%,
+  100% {
+    opacity: 0.16;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.sign-working .tile {
+  animation: glimmer 1.6s ease-in-out infinite;
+}
+.sign-checking .tile {
+  animation: glimmer 1.5s steps(5) infinite;
+}
+.sign-reviewing .tile {
+  animation: glimmer 2s ease-in-out infinite;
+}
+.sign-working {
+  .t0 {
+    animation-delay: -1.2s;
+  }
+  .t1 {
+    animation-delay: -0.35s;
+  }
+  .t2 {
+    animation-delay: -0.9s;
+  }
+  .t3 {
+    animation-delay: -0.1s;
+  }
+  .t4 {
+    animation-delay: -1.45s;
+  }
+  .t5 {
+    animation-delay: -0.6s;
+  }
+  .t6 {
+    animation-delay: -1.05s;
+  }
+  .t7 {
+    animation-delay: -0.2s;
+  }
+  .t8 {
+    animation-delay: -0.75s;
+  }
+}
+.sign-checking {
+  .y0 {
+    animation-delay: -1.5s;
+  }
+  .y1 {
+    animation-delay: -1.3s;
+  }
+  .y2 {
+    animation-delay: -1.1s;
+  }
+  .y3 {
+    animation-delay: -0.9s;
+  }
+  .y4 {
+    animation-delay: -0.7s;
+  }
+}
+.sign-reviewing {
+  .x0 {
+    animation-delay: -2s;
+  }
+  .x1 {
+    animation-delay: -1.75s;
+  }
+  .x2 {
+    animation-delay: -1.5s;
+  }
+  .x3 {
+    animation-delay: -1.25s;
+  }
+  .x4 {
+    animation-delay: -1s;
+  }
+}
+
+/* ---- The first page */
+.home {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 24px 32px 48px;
+}
+.home-middle {
+  display: flex;
+  width: 100%;
+  max-width: 660px;
+  flex-direction: column;
+  margin: auto;
+  h1 {
+    font-size: 30px;
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    color: var(--color-bright);
+  }
+}
+.home-lead {
+  margin: 8px 0 24px;
+  font-size: 15px;
+  color: var(--color-soft);
+}
+.home-under {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 0 4px 0 10px;
+}
+.home-project {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  font-size: 12px;
+  color: var(--color-faint);
+}
+.btn.is-chosen {
+  color: var(--color-iris-text);
+}
+.home-problem {
+  margin-top: 12px;
+  color: var(--color-rose);
+}
+.home-ideas {
+  margin-top: 28px;
+  .row {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 14px;
+  }
+  .row > svg {
+    transition:
+      translate 200ms var(--ease-out),
+      color 160ms ease;
+  }
+  .row:hover > svg {
+    translate: 1px -1px;
+    color: var(--color-iris-text);
+  }
+}
+/* The mosaic: the sign of Tessera is there, and every word that is typed adds a tile. */
+.wish {
+  margin-bottom: 26px;
+  overflow: visible;
+  mask-image: linear-gradient(90deg, #000 45%, transparent 98%);
+}
+/* The first page opens with its sign being laid, tile by tile. Once: the tiles stay when it is drawn again. */
+.wish-tile.is-logo {
+  animation: lay 420ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  &.x1 {
+    animation-delay: 45ms;
+  }
+  &.x2 {
+    animation-delay: 90ms;
+  }
+  &.x3 {
+    animation-delay: 135ms;
+  }
+  &.y1 {
+    animation-delay: 180ms;
+  }
+  &.y2 {
+    animation-delay: 240ms;
+  }
+  &.y3 {
+    animation-delay: 300ms;
+  }
+}
+@keyframes lay {
+  from {
+    opacity: 0;
+    scale: 0.2;
+  }
+}
+.wish-tile {
+  transform-box: fill-box;
+  transform-origin: center;
+  fill: var(--tile-empty);
+  opacity: 0.55;
+  transition:
+    fill 200ms ease,
+    opacity 200ms ease,
+    scale 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  &:not(.is-lit, .is-logo) {
+    scale: 0.35;
+  }
+  &.is-lit,
+  &.is-logo {
+    opacity: 1;
+  }
+  &.is-lit.tone-0 {
+    fill: var(--color-iris);
+  }
+  &.is-lit.tone-1 {
+    fill: var(--color-iris-fill);
+  }
+  &.is-lit.tone-2 {
+    fill: var(--tile-loud);
+  }
+  &.is-lit.tone-3 {
+    fill: var(--tile-quiet);
+  }
+  &.tone-w {
+    fill: var(--color-bright);
+  }
+  &.tone-v {
+    fill: var(--color-iris);
+  }
+  &.tone-d {
+    fill: var(--color-edge-lit);
+  }
+  &.tone-f {
+    fill: var(--color-ghost);
+  }
+}
+
+/* ---- The steps of a plan (board.js) */
+.board {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+}
+.board-head {
+  display: flex;
+  min-height: 44px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px max(16px, (100% - 800px) / 2) 6px max(26px, (100% - 800px) / 2 + 6px);
+}
+.board-note {
+  padding: 0 24px 8px;
+  font-size: 12px;
+  color: var(--color-faint);
+}
+.board-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-soft);
+}
+.board-approve {
+  font-size: 12px;
+  color: var(--color-faint);
+}
+.board-call {
+  border-radius: 6px;
+  font-weight: 500;
+  color: var(--color-amber);
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+.mosaic-row {
+  display: flex;
+  gap: 3px;
+}
+.mosaic-tile {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--color-press);
+  transition:
+    background-color 300ms ease,
+    scale 160ms var(--ease-out);
+  &:hover {
+    scale: 1.15;
+  }
+}
+.mosaic-done {
+  background: var(--color-iris);
+}
+.mosaic-needs {
+  background: var(--tile-amber);
+}
+.mosaic-blocked {
+  background: var(--tile-rose);
+}
+.mosaic-working,
+.mosaic-checking,
+.mosaic-reviewing {
+  background: var(--color-iris-fill);
+  animation: glimmer 1.8s ease-in-out infinite;
+}
+.board-scroll {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px max(16px, (100% - 800px) / 2) 48px max(20px, (100% - 800px) / 2);
+}
+.board-steps {
+  position: relative;
+}
+.rail {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  > svg {
+    overflow: visible;
+  }
+}
+.edge {
+  fill: none;
+  transition: opacity 200ms ease;
+  &.is-dim {
+    opacity: 0.3;
+  }
+}
+.edge-plan {
+  stroke: var(--color-edge);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+}
+/* Work has passed on: the line draws itself to the next step. */
+.edge-done {
+  stroke: var(--color-edge-lit);
+  stroke-width: 1.5;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 520ms cubic-bezier(0.77, 0, 0.175, 1),
+    opacity 0s;
+}
+.edge.is-past .edge-done {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+.edge.is-live .edge-done {
+  stroke: var(--color-iris-fill);
+}
+.edge-tile {
+  stroke: var(--tile-loud);
+  stroke-width: 4;
+  stroke-dasharray: 4 9999;
+  opacity: 0;
+}
+.edge.is-live .edge-tile {
+  animation: travel 2.6s linear infinite;
+}
+@keyframes travel {
+  0% {
+    stroke-dashoffset: 4;
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 1;
+  }
+  70%,
+  100% {
+    stroke-dashoffset: -110;
+    opacity: 0;
+  }
+}
+
+.step {
+  position: relative;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  padding-block: 1px;
+  transition: opacity 200ms ease;
+  &.is-dim {
+    opacity: 0.6;
+  }
+  &.is-open {
+    padding-block: 5px;
+  }
+}
+.step-sign {
+  position: absolute;
+  top: 11px;
+  z-index: 1;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 4px var(--color-surface);
+}
+.step.is-open .step-sign {
+  top: 18px;
+}
+.step-card {
+  border-radius: 10px;
+  transition:
+    background-color 160ms ease,
+    box-shadow 200ms ease;
+  &:hover {
+    background: rgb(var(--tint) / 0.03);
+  }
+}
+.step.is-open .step-card {
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+.step.is-selected .step-card {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-iris) 65%, transparent);
+}
+.step-head {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+}
+.step.is-open .step-head {
+  min-height: 44px;
+  padding: 4px 14px 0;
+}
+.step-title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  border-radius: 5px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--color-body);
+}
+.step-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step-number {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-faint);
+}
+.step.is-open .step-title {
+  font-weight: 500;
+  color: var(--color-bright);
+}
+.step.is-over:not(.is-open) .step-title {
+  color: var(--color-soft);
+}
+.step.step-waiting:not(.is-open) .step-title {
+  color: var(--color-faint);
+}
+.step.is-selected .step-name {
+  white-space: normal;
+}
+.step-figure {
+  display: flex;
+}
+.step-aside,
+.step-state {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--color-faint);
+}
+/* Without room the name of the step goes before the name of its agent. */
+@container (max-width: 400px) {
+  .step-aside.is-spare {
+    display: none;
+  }
+}
+.step-working,
+.step-checking,
+.step-reviewing {
+  .step-state {
+    color: var(--color-iris-text);
+  }
+}
+.step-needs .step-state {
+  color: var(--color-amber);
+}
+.step-blocked .step-state {
+  color: var(--color-rose);
+}
+.step-asking > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--color-iris-text);
+}
+/* What can be done with a finished or waiting step shows when it is pointed at, in the place of its agent.
+   It is only out of sight before, not gone: so the keyboard can come back to it when a window closes. */
+.step-card,
+.plan-line {
+  position: relative;
+}
+.step-hover,
+.plan-hover {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 36px;
+  border-radius: 10px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-surface), rgb(var(--tint)) 3%) 28px
+  );
+  opacity: 0;
+  pointer-events: none;
+  &:empty {
+    display: none;
+  }
+}
+.step-card:is(:hover, :focus-within) .step-hover,
+.plan-step:is(:hover, :focus-within) .plan-hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+.step-body {
+  padding: 0 14px 14px;
+}
+.step-who {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--color-faint);
+  > span {
+    margin-left: 8px;
+    color: var(--color-faint);
+  }
+}
+.step-why {
+  font-size: 12px;
+  color: var(--color-faint);
+}
+.step-says {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: var(--color-soft);
+  > strong {
+    font-weight: 500;
+    color: var(--color-amber);
+  }
+}
+.step-needs .step-says,
+.step-blocked .step-says {
+  color: var(--color-body);
+}
+.step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.step-body .step-actions {
+  margin-top: 12px;
+}
+.stages {
+  display: flex;
+  margin-top: 12px;
+  gap: 4px;
+  font-size: 12px;
+  > li {
+    flex: 1;
+    max-width: 120px;
+    padding-top: 7px;
+    color: var(--color-faint);
+    background: linear-gradient(var(--color-press), var(--color-press)) top / 100% 3px no-repeat;
+    transition: color 300ms ease;
+  }
+  > .is-past {
+    color: var(--color-soft);
+    background-image: linear-gradient(var(--color-iris-fill), var(--color-iris-fill));
+  }
+  > .is-now {
+    color: var(--color-body);
+    background-image: linear-gradient(
+      90deg,
+      var(--color-iris-fill) 35%,
+      var(--tile-loud) 50%,
+      var(--color-iris-fill) 65%
+    );
+    background-size: 300% 3px;
+    animation: stream 2.4s linear infinite;
+  }
+}
+@keyframes stream {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+.step-facts {
+  margin-top: 14px;
+  border-top: 1px solid var(--color-line);
+  padding-top: 10px;
+  line-height: 1.5;
+  > div {
+    display: grid;
+    grid-template-columns: 84px 1fr;
+    gap: 10px;
+    padding: 3px 0;
+  }
+  dt {
+    color: var(--color-faint);
+  }
+  dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-soft);
+  }
+}
+.link {
+  margin-right: 12px;
+  border-radius: 4px;
+  color: var(--color-iris-text);
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+/* Where the user was brought to. */
+.is-found {
+  animation: found 1.1s ease-out;
+}
+@keyframes found {
+  from {
+    box-shadow:
+      inset 0 0 0 1px var(--color-iris),
+      0 0 0 4px color-mix(in srgb, var(--color-iris) 35%, transparent);
+  }
+}
+.board-empty {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  h2 {
+    margin-top: 22px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--color-bright);
+  }
+  p {
+    margin-top: 4px;
+    max-width: 320px;
+    line-height: 1.5;
+    color: var(--color-faint);
+  }
+}
+.board-ghosts {
+  display: grid;
+  width: min(300px, 80%);
+  gap: 8px;
+  > span {
+    position: relative;
+    height: 30px;
+    margin-left: 26px;
+    border-radius: 8px;
+    background: var(--color-raised);
+  }
+  > span::before {
+    content: "";
+    position: absolute;
+    top: 9px;
+    left: -24px;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    background: var(--color-press);
+  }
+}
+
+/* ---- The chat beside the steps */
+.chat-pane {
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  background: var(--color-surface);
+}
+/* A line that fades out at both ends, so the two halves are not two boxes. */
+.chat-pane:not(.tessera-float, .flex-1) {
+  border-right: 1px solid;
+  border-image: linear-gradient(transparent, var(--color-line) 8% 92%, transparent) 1;
+}
+.chat-bar {
+  display: none;
+}
+.tessera-float > .chat-bar {
+  display: flex;
+  height: 42px;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 16px;
+  font-weight: 500;
+  color: var(--color-soft);
+}
+/* On the line between the chat and the steps. */
+.chat-pane > .chat-float {
+  position: absolute;
+  top: 8px;
+  right: -14px;
+  z-index: 25;
+  opacity: 0;
+  background: var(--color-lift);
+  color: var(--color-soft);
+}
+.tessera-float > .chat-float {
+  right: 8px;
+}
+.chat-pane.flex-1 > .chat-float {
+  right: 10px;
+}
+.chat-pane:is(:hover, .tessera-float) > .chat-float,
+.chat-float:focus-visible {
+  opacity: 1;
+}
+
+/* ---- Windows */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--veil-window);
+}
+.backdrop.items-start {
+  align-items: flex-start;
+}
+.window {
+  position: relative;
+  display: flex;
+  width: 100%;
+  max-height: min(860px, 92vh);
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-window);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-window);
+}
+.window-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 14px 10px 22px;
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    color: var(--color-bright);
+  }
+}
+/* What is scrolled away fades at the top, so that the head needs no line. */
+.window-body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 22px 22px;
+  mask: linear-gradient(transparent, #000 9px);
+}
+.window-foot {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 22px 16px;
+  box-shadow: 0 -1px 0 var(--color-line);
+}
+/* Only when a window opens, not when it is drawn again. The search window opens at once. */
+.is-opening > .backdrop:not(.items-start) {
+  animation: fadeIn 180ms ease;
+  > .window {
+    animation: windowIn 240ms var(--ease-out);
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes windowIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.975);
+  }
+}
+@keyframes comeDown {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 14px 0;
+  & + & {
+    border-top: 1px solid var(--color-line);
+  }
+  p {
+    margin-top: 2px;
+    max-width: 46ch;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-faint);
+  }
+}
+.setting-tall {
+  display: block;
+}
+.setting-name {
+  font-weight: 500;
+  color: var(--color-bright);
+}
+.note {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgb(var(--tint) / 0.04);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.note-warn {
+  background: var(--wash-amber);
+  color: var(--color-amber-pale);
+}
+.note-bad {
+  background: var(--wash-rose);
+  color: var(--color-rose-pale);
+}
+.code-box {
+  overflow-x: auto;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--color-surface);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-soft);
+}
+.answers {
+  margin-top: 8px;
+  line-height: 1.55;
+}
+.answer {
+  display: grid;
+  gap: 2px 20px;
+  padding: 9px 0;
+  & + & {
+    border-top: 1px solid var(--color-line);
+  }
+}
+@media (min-width: 640px) {
+  .answer {
+    grid-template-columns: 170px 1fr;
+  }
+}
+.pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+  &:hover {
+    background: rgb(var(--tint) / 0.04);
+  }
+  &:has(:checked) {
+    background: color-mix(in srgb, var(--color-iris) 12%, transparent);
+  }
+  &:has(:disabled) {
+    cursor: default;
+  }
+}
+.pick-dot {
+  margin-top: 3px;
+  flex-shrink: 0;
+  accent-color: var(--color-iris);
+}
+
+/* Something new in a chat that the user has not looked at. */
+.side-new {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  background: var(--color-iris);
+}
+.toast > .btn {
+  pointer-events: auto;
+}
+.toast-place {
+  pointer-events: none;
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 60;
+}
+.toast {
+  display: flex;
+  max-width: 384px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--color-lift);
+  box-shadow: var(--shadow-window);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--color-bright);
+  animation: toastIn 280ms var(--ease-out);
+}
+.toast-tile {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  background: var(--color-iris);
+}
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* ---- Less motion: nothing slides or shimmers. Colours still change. */
+.reduced-motion,
+.reduced-motion ~ * {
+  .sign .tile,
+  .mosaic-tile,
+  .edge-tile,
+  .node-tile,
+  .stages > .is-now,
+  .side-inside,
+  .is-found,
+  .toast,
+  .wish-tile,
+  .backdrop,
+  .window {
+    animation: none !important;
+  }
+  .edge-done,
+  .node,
+  .wish-tile,
+  .tile {
+    transition-duration: 0s;
+  }
+}
+.reduced-motion .sign:is(.sign-working, .sign-checking, .sign-reviewing) .tile {
+  opacity: 0.35;
+}
+.reduced-motion .sign:is(.sign-working, .sign-checking, .sign-reviewing) :is(.t0, .t2, .t4, .t6) {
+  opacity: 1;
+}
+
+/* ---- Small screens: the page fills the window. */
+@media (max-width: 760px) {
+  .top-project,
+  .home-project,
+  .board-approve {
+    display: none;
+  }
+  .page {
+    margin: 0;
+    border-radius: 0;
+  }
+  .home {
+    padding: 16px 16px 32px;
+  }
+  .home-middle h1 {
+    font-size: 24px;
+  }
+  .board-scroll {
+    padding-inline: 10px;
+  }
+}
+
+/* ---- What the Lead proposes and how far it is: a card in the chat (chat-view.js) */
+.plan {
+  border-radius: 14px;
+  padding: 14px 16px 16px;
+  background: var(--color-raised);
+  line-height: 1.5;
+  > * + * {
+    margin-top: 12px;
+  }
+  > header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  h3 {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--color-bright);
+  }
+  h4 {
+    font-size: 12px;
+    color: var(--color-faint);
+  }
+  header p {
+    font-size: 12px;
+    color: var(--color-soft);
+  }
+}
+.plan-waits header p {
+  color: var(--color-amber);
+}
+.plan-problem header p {
+  color: var(--color-rose);
+}
+.plan-busy header p {
+  color: var(--color-iris-text);
+}
+.plan-done > header .sign {
+  color: var(--color-iris);
+}
+.plan-summary > li {
+  position: relative;
+  padding: 2px 0 2px 16px;
+  color: var(--color-body);
+  &::before {
+    content: "";
+    position: absolute;
+    top: 10px;
+    left: 2px;
+    width: 5px;
+    height: 5px;
+    background: var(--color-iris);
+  }
+}
+.plan-agents {
+  color: var(--color-soft);
+  strong {
+    margin-right: 4px;
+    font-weight: 500;
+    color: var(--color-body);
+  }
+}
+.plan-steps {
+  margin-inline: -8px;
+}
+.plan-step {
+  border-radius: 8px;
+  padding: 0 8px;
+  transition: background-color 160ms ease;
+  &:hover {
+    background: rgb(var(--tint) / 0.03);
+  }
+  &.is-open {
+    padding-bottom: 10px;
+  }
+  > .note {
+    margin: 4px 0 8px 24px;
+  }
+  > .plan-buttons {
+    margin-left: 24px;
+  }
+}
+.plan-line {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-body);
+}
+.plan-number {
+  width: 14px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-faint);
+}
+.plan-status {
+  max-width: 60%;
+  font-size: 12px;
+  text-align: right;
+  color: var(--color-faint);
+}
+.plan-step.is-open .plan-status {
+  color: var(--color-soft);
+}
+/* As .step-hover, on the ground of the card. */
+.plan-hover {
+  right: -8px;
+  gap: 6px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-raised), rgb(var(--tint)) 3%) 28px
+  );
+  > .btn {
+    min-height: 26px;
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+}
+/* A finger cannot point: there the buttons are always to be seen. */
+@media (hover: none) {
+  .plan-hover {
+    position: static;
+    padding: 0;
+    background: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.plan-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-choice {
+  height: auto;
+  max-width: 100%;
+  padding: 7px 12px;
+  text-align: left;
+  white-space: normal;
+}
+.chat-answer,
+.chat-mine {
+  position: relative;
+}
+.chat-tool {
+  position: absolute;
+  top: 100%;
+  left: -6px;
+  opacity: 0;
+}
+.chat-mine > .chat-tool {
+  right: -6px;
+  left: auto;
+}
+:is(.chat-answer, .chat-mine):is(:hover, :focus-within) > .chat-tool {
+  opacity: 1;
+}

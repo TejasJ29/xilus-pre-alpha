@@ -1,10 +1,14 @@
+import { shortTitle } from "../../../core/src/plan/short-title.ts";
+import { CAUSE_WORDS } from "../../../core/src/run/cause-words.ts";
 import { inLocalTime, pausedLine, type Paused as PauseFacts } from "./allowance.ts";
 import { checksChanged } from "./final-steps.ts";
 import type { Secrets } from "./not-secret.ts";
 import type { UndoView } from "./undo.ts";
 
+export { shortTitle };
+
 // Turns what the server sends about plans into what the Tessera screen draws: "runs" with cards on a
-// canvas. No drawing and no requests here, so the rules can be tested without a browser.
+// board. No drawing and no requests here, so the rules can be tested without a browser.
 
 export type CardState =
   | "Waiting"
@@ -15,7 +19,8 @@ export type CardState =
   | "Waiting for approval"
   | "Done"
   | "Blocked"
-  | "Cancelled";
+  | "Cancelled"
+  | "Trying again";
 
 export type CardAction = { op: string; label: string; main: boolean };
 
@@ -26,11 +31,13 @@ export type Card = {
   role: string;
   agent: string; // which little figure is drawn
   agentLabel: string;
+  why?: string; // one quiet line on why this agent has the step
   detail: string; // the small line under the name
   skills: string[]; // the advice its agent loaded before it began
   state: CardState;
   step: number; // 0 to 5: how many steps are behind it. The server knows no percentages.
   statusLine: string;
+  isPaused?: boolean; // shown open: the user should see why it stands still
   blockedReason: string | null;
   asks: string | null; // why this is left to the user, when the Lead accepts the other steps
   dependencies: string[];
@@ -48,9 +55,12 @@ export type PlanTask = {
   role?: string;
   assigned_agent: string;
   assignment_reason: string;
+  size?: string;
+  size_reason?: string;
 };
 
 type Paused = PauseFacts | null;
+export type CutOff = { goesOn: "by_itself" | "on_go_on" | "try_again"; why: string | null };
 
 export type CheckResult = "passed" | "failed" | "unclear" | "stopped" | "not_run";
 // `project`: the project's own checks. `reviewer`: the second agent, that only reads.
@@ -70,6 +80,7 @@ export type LiveTask = {
   blockedReason: string | null;
   secrets?: Secrets | null; // blocked because its work seems to hold a key
   paused: Paused;
+  cutOff?: CutOff | null; // blocked only because the app was closed while it ran
   review: string | null;
   failedReviews: number;
   submittedCommit: string | null;
@@ -80,10 +91,22 @@ export type LiveTask = {
   correctionWaits?: boolean; // `leadAsks` is a correction the Lead wants, and its agent has not begun
   approvedBy?: string | null;
   agentProblem?: string | null; // why its agent cannot work on it now
-  agentChange?: AgentChange | null; // the last time the user gave it to another agent
+  agentChange?: AgentChange | null; // the last time it got another agent
+  size?: { size: string; reason: string | null } | null; // how heavy the Lead judged it
+  chosenByUser?: boolean;
+  repairing?: string | null; // the app is about to try it again by itself, because of this
+  needs?: { text: string; newTry: boolean } | null; // blocked: what the user has to do
+  triedAgain?: string | null; // the cause of the last time the app tried again by itself
 };
 
-export type AgentChange = { from: string | null; to: string; at: string; hasBegun: boolean };
+// `why`: set when the app did it by itself.
+export type AgentChange = {
+  from: string | null;
+  to: string;
+  at: string;
+  hasBegun: boolean;
+  why?: string | null;
+};
 
 // What one agent wrote to another. `from` and `to`: the id of a task, "lead" or "team".
 export type Message = {
@@ -126,6 +149,7 @@ export type FinalView = {
 
 // GET /api/plans/:id. Plans in the list, and plans that are not approved, have no live tasks.
 export type Plan = {
+  basicCheck?: boolean; // the app added a check script, because the project had none
   id: string;
   goal: string;
   template: string | null;
@@ -154,9 +178,11 @@ const LEAD_ID = "lead";
 const FINAL_ID = "final";
 const act = (op: string, label: string, main = false): CardAction => ({ op, label, main });
 
-export function shortTitle(goal: string): string {
-  const line = goal.trim().split("\n")[0] ?? "";
-  return line.length > 60 ? `${line.slice(0, 58).trimEnd()}…` : line;
+// The first line of a goal is its name, the others say more. A long first line is cut, and is then said in full.
+export function headingOf(goal: string): { title: string; rest: string } {
+  const [line = "", ...more] = goal.trim().split("\n");
+  const title = shortTitle(goal);
+  return { title, rest: (title === line ? more : [line, ...more]).join(" ").trim() };
 }
 
 // Claude only reports the allowance while one of the app's own agents runs, so a number can be old.
@@ -175,7 +201,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
   return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
 }
 
-type Look = Pick<Card, "state" | "step" | "statusLine" | "blockedReason" | "asks" | "actions">;
+type Look = Pick<Card, "state" | "step" | "statusLine" | "isPaused" | "blockedReason" | "asks" | "actions">;
 const look = (state: CardState, step: number, statusLine: string, actions: CardAction[] = []): Look => ({
   state,
   step,
@@ -248,6 +274,21 @@ function lookOfReview(task: LiveTask): Look {
   }
 }
 
+export const PICKING_UP = "The app was closed while this ran. It goes on by itself.";
+const GO_ON = act("go-on-task", "Go on", true);
+
+// A step that was cut off by closing the app. Only one that cannot go on by itself needs the user.
+function lookOfCutOff(task: LiveTask, { goesOn, why }: CutOff): Look {
+  const isAgentOff = Boolean(task.agentProblem);
+  if (goesOn === "by_itself") {
+    return look("Waiting", 0, stuckText(task, PICKING_UP), [STOP, CANCEL]);
+  }
+  const reason = why ?? "The app was closed while this ran.";
+  const said = stuckText(task, `${asSentence(reason)} The files written so far are kept.`);
+  const main = goesOn === "on_go_on" ? GO_ON : act("retry", "Try again", !isAgentOff);
+  return blocked(said, [...(isAgentOff ? [give(true), main] : [main, GIVE_SHORT]), CANCEL]);
+}
+
 export const RETRY_WAITS = "The new try waits for its turn. It starts by itself.";
 
 export function lookOfTask(task: LiveTask): Look {
@@ -293,19 +334,33 @@ function lookOfBlocked(task: LiveTask): Look {
   const isAgentOff = Boolean(task.agentProblem);
   // A pause is no failure, so it is not shown in red. "try_again": it cannot go on where it was, so waiting
   // would not help.
+  if (task.repairing) {
+    // Calm: nothing is asked of the user. Stop keeps it where it is.
+    return look("Trying again", 0, "Trying again by itself.", [STOP, CANCEL]);
+  }
   if (task.paused !== null) {
     const anew = task.paused.goesOn === "try_again" ? [act("retry", "Try again", !isAgentOff)] : [];
     const line = stuckText(task, pausedLine(task.paused));
-    return look("Waiting", 0, line, isAgentOff ? [give(true), ...anew, CANCEL] : [...anew, GIVE, CANCEL]);
+    const actions = isAgentOff ? [give(true), ...anew, CANCEL] : [...anew, GIVE, CANCEL];
+    return { ...look("Waiting", 0, line, actions), isPaused: true };
   }
+  if (task.retryWaiting !== true && task.cutOff) return lookOfCutOff(task, task.cutOff);
   if (task.retryWaiting === true) {
     return look("Waiting", 0, stuckText(task, RETRY_WAITS), [give(isAgentOff), CANCEL]);
+  }
+  // Where building it again cannot change anything, there is no Fix it.
+  if (task.needs && !task.needs.newTry && !task.secrets) {
+    const main =
+      task.submittedCommit === null ? act("retry", "Try again", true) : act("check", "Check again", true);
+    return blocked(stuckText(task, task.needs.text), [main, ...(isAgentOff ? [give()] : []), CANCEL]);
   }
   // A finding comes first: saying that it is no secret needs no agent.
   const finding = task.secrets ? [act("check-secret", "Check the finding", true)] : [];
   const isGiveMain = isAgentOff && finding.length === 0;
   const again = [act("fix-task", "Fix it", !task.secrets && !isAgentOff), act("retry", "Try again")];
-  return blocked(stuckText(task, task.blockedReason ?? "Blocked, without a reason."), [
+  const why = task.blockedReason ?? "Blocked, without a reason.";
+  const said = task.needs ? `${asSentence(why)} ${task.needs.text}` : why;
+  return blocked(stuckText(task, said), [
     ...finding,
     ...(isAgentOff ? [give(isGiveMain), ...again] : [...again, GIVE_SHORT]),
     // Only finished work can be checked again; the server refuses it otherwise.
@@ -354,7 +409,7 @@ const needsStart = ({ liveTasks = [] }: Plan, leadDecides: boolean) =>
 
 export const wasStarted = ({ liveTasks = [] }: Plan) =>
   liveTasks.some(({ status }) => status !== "todo" && status !== "cancelled");
-export const STANDS_STILL = "After a restart the app waits for you. Press Start to go on.";
+export const STANDS_STILL = "Since the restart nothing of it runs. Press Start to go on.";
 const LEAD_HAS_NOT_LOOKED = "The Lead has not looked at this yet. Press Start, or decide yourself.";
 const START_CORRECTS = "Press Start to have this corrected, or decide yourself.";
 
@@ -371,9 +426,12 @@ const isBusy = (task: LiveTask) =>
   (task.status === "review" && ["checking", "reviewing", "lead_deciding"].includes(task.review ?? ""));
 
 // The plan stays "Done" whatever the undo checks said: nothing changes until the user wants it to.
+// Sends the plan's own branch to GitHub, after a window that says what goes where.
+const PULL_REQUEST = act("open-pr", "Open a pull request");
+
 function lookOfMerged(undo: UndoView | null, main: string): Look {
   const details = act("open-final", "Details");
-  if (undo === null) return look("Done", 5, `This plan is in ${main}.`, [details]);
+  if (undo === null) return look("Done", 5, `This plan is in ${main}.`, [details, PULL_REQUEST]);
   const open = act("open-undo", "Undo");
   if (undo.state === "checking") {
     return look("Checking", 2, "Checking your project without this plan.", [act("stop-undo", "Stop"), open]);
@@ -392,7 +450,7 @@ export function lookOfFinal(final: FinalView): Look {
   const drop = act("drop-plan", "Drop");
   switch (final.state) {
     case "needs_check":
-      if (final.paused !== null) return look("Waiting", 0, pausedLine(final.paused));
+      if (final.paused !== null) return { ...look("Waiting", 0, pausedLine(final.paused)), isPaused: true };
       return look("Waiting for approval", 1, `All tasks are done. Check them together with ${main}.`, [
         act("check-plan", "Check plan", true),
         drop,
@@ -406,6 +464,7 @@ export function lookOfFinal(final: FinalView): Look {
     case "waiting_for_ok":
       return look("Waiting for approval", 4, `Everything passed. Your final OK brings it into ${main}.`, [
         act("open-final", "Review", true),
+        PULL_REQUEST,
       ]);
     case "failed":
       return blocked(final.reason ?? final.findings ?? "The whole plan did not pass its checks.", [
@@ -438,6 +497,31 @@ export function agentOf(id: string | undefined): { agent: string; agentLabel: st
   if (agent === undefined) return { agent: "Agent", agentLabel: id ?? "Agent" };
   const words = model.map((word) => word.charAt(0).toUpperCase() + word.slice(1));
   return { agent, agentLabel: [agent, ...words].join(" ") };
+}
+
+export function sizeLine(size: string | undefined, reason: string | null | undefined): string {
+  if (size === undefined) return "";
+  const what = `A ${size} step`;
+  return reason ? `${what}: ${reason.replace(/[.\s]*$/, "")}.` : `${what}.`;
+}
+
+// The small letters under the agent: why a step is tried again, was tried again, or has this agent.
+export function noteOf(task: LiveTask): string {
+  if (task.repairing) return asSentence(task.repairing);
+  const cause = CAUSE_WORDS.get(task.triedAgain ?? "");
+  const again = cause === undefined ? "" : `Tried again by itself, because ${cause}.`;
+  return [whyThisAgent(task), again].filter(Boolean).join(" ");
+}
+
+// Why the step has its agent, in one line. A handing over says more than the size.
+export function whyThisAgent({ agentChange, chosenByUser, size }: LiveTask): string {
+  if (agentChange?.why) {
+    const { from } = agentChange;
+    const before = from === null ? "" : ` ${agentOf(from).agentLabel} had it before.`;
+    return `${agentChange.why}${before}`;
+  }
+  if (chosenByUser) return "You chose this agent.";
+  return sizeLine(size?.size, size?.reason);
 }
 
 type Unplaced = Omit<Card, "column" | "row">;
@@ -484,6 +568,7 @@ function taskCards(plan: Plan, leadDecides: boolean): Unplaced[] {
       title: task.goal,
       role: roleName(plan, task.role),
       ...agentOf(task.assigned_agent),
+      why: sizeLine(task.size, task.size_reason),
       detail: task.allowed_files.join(", "),
       skills: [],
       ...look(isOpen ? "Waiting" : "Cancelled", 0, isOpen ? "Proposed. Not started." : "Never started."),
@@ -504,6 +589,7 @@ function taskCards(plan: Plan, leadDecides: boolean): Unplaced[] {
       role: roleName(plan, task.role),
       // The plan names the agent that was approved. The user can have given the step to another one since.
       ...agentOf(task.assignedAgent ?? source?.assigned_agent),
+      why: noteOf(task),
       detail: (source?.allowed_files ?? task.allowedFiles ?? []).join(", "),
       skills: task.skills ?? [],
       ...(canNeverStart ? blocked(NEVER_STARTS, [CANCEL]) : lookOfTask(task)),

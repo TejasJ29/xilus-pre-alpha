@@ -1,6 +1,7 @@
 // An agent ended its run with a question. The app asks whoever it is for, and saves both, so that the
 // agent's next run finds them in its prompt (team/team-view.ts). Runs in the place the agent has.
 import { mkdirSync } from "node:fs";
+import { userSaidFor } from "../chat/lead-chat-store.ts";
 import { getPlan } from "../storage/plans.ts";
 import type { Database } from "../storage/db.ts";
 import { LEAD, saveMessage } from "../storage/messages.ts";
@@ -55,6 +56,7 @@ export async function passQuestionOn(
     asker: task,
     teammate: mate === null ? null : { goal: mate.goal, work: howFar(db, mate, work !== null) },
     question: text,
+    userSaid: userSaidFor(db, plan.id),
   });
   let run: LeadRun | null = null;
   try {

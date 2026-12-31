@@ -1,5 +1,6 @@
 // "Who does this and what may it do?" for a step of a plan that has not started. Only what the code really
 // holds an agent to; where each fact is enforced is named beside it. No drawing here.
+import { filesOverlap } from "../../../core/src/plan/files-overlap.ts";
 import { companyBehind } from "./connectors.ts";
 import { agentOf, type Plan, type PlanTask } from "./runs.ts";
 
@@ -15,7 +16,14 @@ export type AgentForStep = {
 export type PlanChoices = {
   agents: AgentForStep[];
   unavailable: { id: string; name: string; reason: string }[];
-  roles: { id: string; name: string; description: string; isAdded: boolean; skills: string[] }[];
+  roles: {
+    id: string;
+    name: string;
+    description: string;
+    isAdded: boolean;
+    skills: string[];
+    usualFiles?: string[];
+  }[];
   maxSkills: number;
   minutes: number;
   readers: { lead: string; reviewer: string };
@@ -93,6 +101,23 @@ const limitsText = (agent: AgentForStep | undefined) =>
     ? "Run commands or use the internet. After every run the app checks that it had only its file tools, or refuses the work."
     : `Run commands or look things up on the internet. Before every run ${agent.tool} has to show that it has only its file tools, or it does not start. If it used another one, the work is refused.`;
 
+// Files that are usually another builder's work. Many projects have other folders than the templates guess,
+// so a file that nobody usually has is not worth a word.
+function foreignFiles(task: PlanTask, choices: PlanChoices): Fact[] {
+  const own = choices.roles.find(({ id }) => id === task.role);
+  if (own === undefined || !own.usualFiles?.length) return [];
+  const isOf = (file: string, { usualFiles = [] }: PlanChoices["roles"][number]) =>
+    usualFiles.some((usual) => filesOverlap(file, usual));
+  const items = task.allowed_files.flatMap((file) => {
+    if (isOf(file, own)) return [];
+    const other = choices.roles.find((role) => role !== own && isOf(file, role));
+    return other === undefined ? [] : [`${file} (${other.name})`];
+  });
+  if (items.length === 0) return [];
+  const text = `Some of its files are usually another builder's work, not the ${own.name}'s. That is fine if you want it so:`;
+  return [{ label: "Look at this", text, items }];
+}
+
 export function factsOf(task: PlanTask, choices: PlanChoices): Fact[] {
   const agent = choices.agents.find(({ id }) => id === task.assigned_agent);
   const gone = choices.unavailable.find(({ id }) => id === task.assigned_agent);
@@ -116,6 +141,7 @@ export function factsOf(task: PlanTask, choices: PlanChoices): Fact[] {
       // commit-work.ts looks at what git sees.
       text: "Only the files listed for this step. If it changes any other, all its work is refused. Files that your project ignores (.gitignore) are the exception: the app does not see changes there, and they never go into your project.",
     },
+    ...foreignFiles(task, choices),
     { label: "May read", text: "Its own copy of your project, and nothing else on your computer." },
     { label: "Cannot", text: limitsText(agent) },
     {

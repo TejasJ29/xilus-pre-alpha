@@ -4,10 +4,8 @@
 import { escapeHtml, renderPixelLoader } from "./design.js";
 import { giveBody, giveFirst, GIVE_LABEL, giveView } from "./give-step.ts";
 import { refusalText } from "./page-logic.ts";
-import { agentPick, heading, warning } from "./panel-parts.js";
+import { agentPick, heading, say, warning } from "./panel-parts.js";
 import { shortTitle } from "./runs.ts";
-
-const text = (words) => `<p class="mt-2 text-xs leading-relaxed text-[#D4D4D8]">${escapeHtml(words)}</p>`;
 
 export function createGiveWindow({ api, liveTask, getPanel, openPanel, closePanel, redraw, send, toast }) {
   const isMine = (panel) => panel?.kind === "give";
@@ -47,27 +45,26 @@ export function createGiveWindow({ api, liveTask, getPanel, openPanel, closePane
         `name="give-agent" id="give-${escapeHtml(option.id)}" data-give="${escapeHtml(option.id)}" ${option.id === picked ? "checked" : ""}`,
       ),
     );
-    return `<fieldset><legend class="sr-only">Which agent gets it?</legend><div class="space-y-1.5">${picks.join("")}</div></fieldset>`;
+    return `<fieldset><legend class="sr-only">Which agent gets it?</legend><div class="picks">${picks.join("")}</div></fieldset>`;
   }
 
   function draw(panel, button) {
     const task = taskOf(panel);
     const first = task === undefined ? "This step is gone." : giveFirst(task);
-    if (first !== null)
-      return { title: GIVE_LABEL, body: text(first), note: "", buttons: "", close: "Close" };
+    if (first !== null) return { title: GIVE_LABEL, body: say(first), note: "", buttons: "", close: "Close" };
     const none = { agents: [], unavailable: [] };
     const view = giveView(task, panel.choices ?? none, panel.picked);
     return {
       title: GIVE_LABEL,
       body: `
-        ${heading(shortTitle(task.goal))}
-        ${text(`${view.now} has it now.`)}
+        <h3 class="plan-name">${escapeHtml(shortTitle(task.goal))}</h3>
+        <p class="line-about">${escapeHtml(view.now)} has it now.</p>
         ${view.why === null ? "" : warning(view.why)}
         ${heading("Which agent gets it?")}
         ${choicesHtml(panel, view)}
         ${view.company === null ? "" : warning(view.company)}
         ${heading("What happens then")}
-        ${text(view.happens)}`,
+        <p class="say is-soft">${escapeHtml(view.happens)}</p>`,
       note: "",
       buttons: button("give", escapeHtml(view.button ?? "Pick an agent first"), true, view.button === null),
       close: "Leave it as it is",

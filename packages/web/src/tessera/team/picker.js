@@ -5,23 +5,9 @@
 // It is measured once and then only moved with transform and opacity, so the browser can draw the
 // movement without laying out the page again. Going back runs the same animations in reverse, also from
 // the middle. The page's Content-Security-Policy blocks inline styles, so styles are set by script.
-import {
-  ArrowLeft,
-  ArrowRight,
-  BarChart3,
-  createElement,
-  Globe,
-  Lock,
-  MessageSquare,
-  Plus,
-  Shield,
-  Smartphone,
-  Sparkles,
-  Undo2,
-  Wrench,
-  X,
-} from "lucide";
+import { ArrowLeft, ArrowRight, createElement, Lock, Plus, Sparkles, Undo2, X } from "lucide";
 import { escapeHtml, isReducedMotion, renderPixelMascot } from "../design.js";
+import { draw } from "../draw.js";
 import { TEMPLATE_LOOKS } from "../templates.js";
 import { modalHandles, modalStyle } from "../windows.js";
 import {
@@ -37,21 +23,16 @@ import {
   teamResult,
   whyLocked,
 } from "./team.ts";
+import { isShaped, savedTeam } from "./saved-teams.ts";
 import "./team.css";
 
 const ICONS = new Map([
   ["arrow-left", ArrowLeft],
   ["arrow-right", ArrowRight],
-  ["bar-chart-3", BarChart3],
-  ["globe", Globe],
   ["lock", Lock],
-  ["message-square", MessageSquare],
   ["plus", Plus],
-  ["shield", Shield],
-  ["smartphone", Smartphone],
   ["sparkles", Sparkles],
   ["undo", Undo2],
-  ["wrench", Wrench],
   ["x", X],
 ]);
 
@@ -68,54 +49,70 @@ const CARD_TEXTS = new Map([
   ["just-chat", { line: "Talk, without building", examples: ["Ask a question", "Think out loud"] }],
 ]);
 
-const FLIGHT_MS = 620;
+const FLIGHT_MS = 480;
 const FADE_MS = 140;
-const GLIDE = "cubic-bezier(0.32, 0.72, 0, 1)"; // leaves fast, lands softly
+const LIFT_PX = 90;
+// Leaves softly and lands softly, so it also feels right when it runs backwards.
+const GLIDE = "cubic-bezier(0.5, 0, 0.25, 1)";
 
 const icon = (name) => `<i data-team-icon="${name}"></i>`;
+
+const ANY_LOOK = TEMPLATE_LOOKS.find((t) => t.id === "custom"); // for a template that is new on the server
 
 function cardOf(template) {
   const look = TEMPLATE_LOOKS.find((t) => t.id === template.id);
   const text = CARD_TEXTS.get(template.id) ?? { line: template.description, examples: [] };
-  const builders = activeMembers(createTeam(template)).length;
+  const own = savedTeam(template);
+  const count = `${activeMembers(own).length} agents`;
   return {
     ...text,
     id: template.id,
     name: look?.label ?? template.name,
-    icon: look?.icon ?? "wrench",
-    foot: template.kind === "chat" ? "Nothing is built" : `${builders} agents`,
+    picture: (look ?? ANY_LOOK).picture,
+    foot: template.kind === "chat" ? "Nothing is built" : isShaped(own) ? `${count}, yours` : count,
   };
 }
 
-// The same 5 by 7 pixel pattern for the same template every time.
-function cardArt(id) {
-  let seed = [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7);
-  let squares = "";
-  for (let y = 0; y < 9; y++) {
-    for (let x = 0; x < 7; x++) {
-      seed = (seed * 1103515245 + 12345) >>> 0;
-      const strength = ((seed >>> 16) % 100) / 100;
-      if (strength < 0.45) continue;
-      // Mirrored, so that it looks made and not random.
-      for (const at of new Set([x, 12 - x])) {
-        squares += `<rect x="${at}" y="${y}" width="0.86" height="0.86" opacity="${(strength * 0.5).toFixed(2)}" />`;
-      }
-    }
-  }
-  return `<svg viewBox="0 0 13 9" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${squares}</svg>`;
+const TILE = 10;
+const STEP = 13; // a tile and the gap after it
+const WAVE_MS = 260; // from the first tile that changes to the last one
+const colourOf = (letter) => (letter === "." ? "transparent" : `var(--tile-${letter})`); // team.css
+
+// The mosaic of a template (templates.js). A tile that changes when the card is pointed at also knows its next
+// tone, and how long it waits: the change goes over the picture from left to right, and a little downwards.
+function pictureOf(rows) {
+  const tiles = rows.flatMap((row, y) => {
+    const [rest, next] = row.split("  ");
+    return [...rest].map((tone, x) => ({ x, y, tone, next: next.at(x), order: x + y / 3 }));
+  });
+  const orders = tiles.filter((t) => t.next !== t.tone).map((t) => t.order);
+  const [first, last] = [Math.min(...orders), Math.max(...orders)];
+  const styleOf = ({ tone, next, order }) => {
+    if (next === tone || isReducedMotion()) return `--tone:${colourOf(tone)}`;
+    const wait = Math.round(((order - first) / (last - first || 1)) * WAVE_MS);
+    return `--tone:${colourOf(tone)};--next:${colourOf(next)};--wait:${wait}ms`;
+  };
+  const isSeen = ({ tone, next }) => tone !== "." || next !== ".";
+  const [width, height] = [rows[0].split("  ")[0].length, rows.length].map((n) => n * STEP - (STEP - TILE));
+  return `<svg class="tp-picture" viewBox="0 0 ${width} ${height}" aria-hidden="true">${tiles
+    .filter(isSeen)
+    .map(
+      (t) =>
+        `<rect x="${t.x * STEP}" y="${t.y * STEP}" width="${TILE}" height="${TILE}" class="tp-tile" data-style="${styleOf(t)}" />`,
+    )
+    .join("")}</svg>`;
 }
 
 const frontFace = (card) => `
   <span class="tp-face tp-front">
-    <span class="tp-art">${cardArt(card.id)}<span class="tp-emblem">${icon(card.icon)}</span></span>
-    <span class="tp-name">${escapeHtml(card.name)}</span>
+    ${pictureOf(card.picture)}
+    <span class="tp-top"><span class="tp-name">${escapeHtml(card.name)}</span><span class="tp-foot">${escapeHtml(card.foot)}</span></span>
     <span class="tp-line">${escapeHtml(card.line)}</span>
-    <span class="tp-foot">${escapeHtml(card.foot)}</span>
   </span>`;
 
 const backFace = (card) => `
   <span class="tp-face tp-back">
-    <span class="tp-back-icon">${icon(card.icon)}</span>
+    ${pictureOf(card.picture)}
     <span class="tp-name">${escapeHtml(card.name)}</span>
     <span class="tp-line">${escapeHtml(card.line)}</span>
     ${card.examples.length > 0 ? `<span class="tp-examples"><span>For example</span>${card.examples.map((e) => `<span>${escapeHtml(e)}</span>`).join("")}</span>` : ""}
@@ -134,10 +131,10 @@ function memberRow(team, m) {
   // Not disabled but aria-disabled: the keyboard can still reach it and hear why it cannot be removed.
   const button =
     locked === null
-      ? `<button type="button" class="tp-small" data-team-action="remove" data-key="${escapeHtml(m.key)}" aria-label="Remove ${name}">Remove</button>`
-      : `<button type="button" class="tp-small tp-locked" data-team-action="locked" data-key="${escapeHtml(m.key)}" aria-disabled="true" aria-label="${name} cannot be removed. ${escapeHtml(locked)}" title="${escapeHtml(locked)}">${icon("lock")}Stays</button>`;
+      ? `<button type="button" class="btn btn-sm btn-quiet" data-team-action="remove" data-key="${escapeHtml(m.key)}" aria-label="Remove ${name}">Remove</button>`
+      : `<button type="button" class="btn btn-sm btn-quiet tp-locked" data-team-action="locked" data-key="${escapeHtml(m.key)}" aria-disabled="true" aria-label="${name} cannot be removed. ${escapeHtml(locked)}" title="${escapeHtml(locked)}">${icon("lock")}Stays</button>`;
   return `
-    <li class="tp-member" data-member="${escapeHtml(m.key)}">
+    <li class="tp-member" data-key="${escapeHtml(m.key)}" data-member="${escapeHtml(m.key)}" data-enter data-move>
       ${renderPixelMascot(figure, "idle", 32)}
       <div class="tp-who"><strong>${name}</strong><span>${escapeHtml(m.job)}</span></div>
       ${button}
@@ -146,22 +143,26 @@ function memberRow(team, m) {
 
 // Stands in the list for the agents that do not exist yet.
 const AUTO_ROW = `
-  <li class="tp-member" data-member="auto">
+  <li class="tp-member" data-key="auto" data-member="auto" data-enter data-move>
     <span class="tp-auto-icon">${icon("sparkles")}</span>
     <div class="tp-who"><strong>Automatic agents</strong><span>Up to 3 helpers that fit your project. The Lead creates them with the plan.</span></div>
-    <button type="button" class="tp-small" data-team-action="auto-off" aria-label="Remove automatic agents">Remove</button>
+    <button type="button" class="btn btn-sm btn-quiet" data-team-action="auto-off" aria-label="Remove automatic agents">Remove</button>
   </li>`;
 
 const removedChip = (m) => `
-  <button type="button" class="tp-small" data-team-action="put-back" data-key="${escapeHtml(m.key)}" aria-label="Put back ${escapeHtml(m.name)}">${icon("undo")}Put back ${escapeHtml(m.name)}</button>`;
+  <button type="button" class="btn btn-sm btn-quiet" data-enter data-team-action="put-back" data-key="${escapeHtml(m.key)}" aria-label="Put back ${escapeHtml(m.name)}">${icon("undo")}Put back ${escapeHtml(m.name)}</button>`;
+
+// Takes back all that the user changed about this team, now or an earlier time.
+const USUAL_CHIP = `
+  <button type="button" class="btn btn-sm btn-quiet" data-key="usual" data-team-action="usual">${icon("undo")}The usual team</button>`;
 
 const windowHtml = (cards) => `
-  <div class="tp-backdrop">
-    <div class="tp-window" data-window="team" role="dialog" aria-modal="true" aria-labelledby="tp-title" tabindex="-1">${modalHandles("team")}
-      <header class="tp-head">
-        <button type="button" class="tp-square" data-team-action="back" aria-label="Back to the templates" hidden>${icon("arrow-left")}</button>
+  <div class="tp-backdrop backdrop">
+    <div class="tp-window window" data-window="team" role="dialog" aria-modal="true" aria-labelledby="tp-title" tabindex="-1">${modalHandles("team")}
+      <header class="tp-head window-head">
+        <button type="button" class="icon-btn" data-team-action="back" aria-label="Back to the templates" hidden>${icon("arrow-left")}</button>
         <div><h2 id="tp-title"></h2><p id="tp-sub"></p></div>
-        <button type="button" class="tp-square" data-team-action="close" aria-label="Close">${icon("x")}</button>
+        <button type="button" class="icon-btn" data-team-action="close" aria-label="Close">${icon("x")}</button>
       </header>
       <div class="tp-stage">
         <div class="tp-grid" role="group" aria-labelledby="tp-title">${cards.map(gridCard).join("")}</div>
@@ -175,25 +176,25 @@ const windowHtml = (cards) => `
               <div class="tp-auto">
                 <span class="tp-auto-icon">${icon("sparkles")}</span>
                 <div class="tp-who"><strong>Create agents for me</strong><span>The Lead looks at your project and creates up to 3 helpers that fit it. You see them before anything starts.</span></div>
-                <button type="button" class="tp-button tp-main" data-team-action="auto-on">Turn on</button>
+                <button type="button" class="btn btn-sm" data-team-action="auto-on">Turn on</button>
               </div>
               <p class="tp-or">Or make one yourself</p>
               <label for="tp-new-name">Name</label>
-              <input id="tp-new-name" maxlength="${MAX_NAME}" autocomplete="off" placeholder="Text writer" aria-describedby="tp-name-problem" />
+              <input id="tp-new-name" class="field" maxlength="${MAX_NAME}" autocomplete="off" placeholder="Text writer" aria-describedby="tp-name-problem" />
               <p id="tp-name-problem" class="tp-problem" role="alert"></p>
               <label for="tp-new-job">What should this agent do?</label>
-              <textarea id="tp-new-job" rows="2" maxlength="${MAX_JOB}" placeholder="Writes friendly texts for every page." aria-describedby="tp-job-problem"></textarea>
+              <textarea id="tp-new-job" class="field" rows="2" maxlength="${MAX_JOB}" placeholder="Writes friendly texts for every page." aria-describedby="tp-job-problem"></textarea>
               <p id="tp-job-problem" class="tp-problem" role="alert"></p>
               <div class="tp-form-end">
-                <button type="button" class="tp-button" data-team-action="cancel-add">Cancel</button>
-                <button type="submit" class="tp-button tp-main">Add to the team</button>
+                <button type="button" class="btn btn-quiet" data-team-action="cancel-add">Cancel</button>
+                <button type="submit" class="btn btn-main">Add to the team</button>
               </div>
             </form>
           </div>
           <p class="tp-problem" id="tp-team-problem" role="alert"></p>
-          <footer class="tp-end">
-            <button type="button" class="tp-button" data-team-action="add">${icon("plus")}Add agent</button>
-            <button type="button" class="tp-button tp-main" data-team-action="continue">Continue${icon("arrow-right")}</button>
+          <footer class="tp-end window-foot">
+            <button type="button" class="btn" data-team-action="add">${icon("plus")}Add agent</button>
+            <button type="button" class="btn btn-main" data-team-action="continue">Continue${icon("arrow-right")}</button>
           </footer>
         </section>
       </div>
@@ -207,7 +208,7 @@ function finishDrawing(root) {
     el.removeAttribute("data-style");
   }
   for (const el of root.querySelectorAll("[data-team-icon]")) {
-    const svg = createElement(ICONS.get(el.dataset.teamIcon) ?? Wrench);
+    const svg = createElement(ICONS.get(el.dataset.teamIcon));
     svg.setAttribute("aria-hidden", "true");
     el.replaceWith(svg);
   }
@@ -227,7 +228,7 @@ export function openTeamPicker({
 }) {
   const before = document.activeElement;
   const root = document.createElement("div");
-  root.className = "tp-root";
+  root.className = isReducedMotion() ? "tp-root" : "tp-root is-opening"; // the movement of all windows
   root.innerHTML = windowHtml(templates.map(cardOf));
   finishDrawing(root);
   mount.append(root);
@@ -269,6 +270,8 @@ export function openTeamPicker({
       easing: isCalm ? "linear" : GLIDE,
       fill: "both",
     };
+    // Lands where the layout has it anyway. Nothing holds it there, so its text is drawn sharp again.
+    const lands = { fill: "backwards" };
     const fade = (el, frames, more) => el.animate(frames, { ...timing, ...more });
     if (isCalm) {
       return [
@@ -279,20 +282,25 @@ export function openTeamPicker({
       ];
     }
     return [
-      fade(flyer, { transform: [start, home] }),
-      // Comes a little towards the user halfway, like a card that is picked up.
+      fade(flyer, { transform: [start, home] }, lands),
+      // Comes towards the user in an arc, like a card that is picked up and put down.
       fade(turner, {
-        transform: [
-          "translateZ(0px) rotateY(0deg)",
-          "translateZ(110px) rotateY(90deg)",
-          "translateZ(0px) rotateY(180deg)",
-        ],
+        transform: [0, 0.25, 0.5, 0.75, 1].map(
+          (part) =>
+            `translateZ(${Math.round(Math.sin(part * Math.PI) * LIFT_PX)}px) rotateY(${part * 180}deg)`,
+        ),
       }),
-      fade(grid, { opacity: [1, 0], transform: ["scale(1)", "scale(0.97)"] }, { duration: FLIGHT_MS * 0.45 }),
+      // The cards are gone before the team comes. All take equally long with their waiting, so on the way back
+      // it is the same the other way round.
+      fade(
+        grid,
+        { opacity: [1, 0] },
+        { duration: FLIGHT_MS * 0.4, endDelay: FLIGHT_MS * 0.6, easing: "ease" },
+      ),
       fade(
         panel,
-        { opacity: [0, 1], transform: ["translate3d(48px, 0, 0)", "translate3d(0, 0, 0)"] },
-        { duration: FLIGHT_MS * 0.6, delay: FLIGHT_MS * 0.4 },
+        { opacity: [0, 1], transform: ["translateX(20px)", "none"] },
+        { ...lands, duration: FLIGHT_MS * 0.65, delay: FLIGHT_MS * 0.35, easing: "ease" },
       ),
     ];
   }
@@ -314,8 +322,9 @@ export function openTeamPicker({
   function showTeam() {
     const rows = activeMembers(team()).map((m) => memberRow(team(), m));
     if (team().autoAgents) rows.splice(-1, 0, AUTO_ROW); // the Reviewer stays last
-    find(".tp-members").innerHTML = rows.join("");
-    find(".tp-removed").innerHTML = removedMembers(team()).map(removedChip).join("");
+    draw(find(".tp-members"), rows.join(""));
+    const usual = isShaped(team()) ? USUAL_CHIP : "";
+    draw(find(".tp-removed"), removedMembers(team()).map(removedChip).join("") + usual);
     finishDrawing(panel);
     showCount();
   }
@@ -325,6 +334,8 @@ export function openTeamPicker({
     find(".tp-help").hidden = isShown;
     for (const el of form.querySelectorAll(".tp-auto, .tp-or")) el.hidden = team().autoAgents;
     find('[data-team-action="add"]').hidden = isShown;
+    // Only one main button at a time: while the form is open it is the one that adds the agent.
+    find('[data-team-action="continue"]').classList.toggle("btn-main", !isShown);
     showProblem(null, "");
     if (!isShown) form.reset();
   }
@@ -374,6 +385,8 @@ export function openTeamPicker({
     dialog.dataset.moving = "true";
     grid.inert = isForward;
     panel.inert = !isForward;
+    // The front of the copy looks like the card it lies on: pointed at when it leaves, at rest when it lands.
+    flyer.classList.toggle("is-alive", isForward);
     showHead();
   }
 
@@ -385,7 +398,7 @@ export function openTeamPicker({
     if (template.kind === "chat") return close(onTalk); // there is no team to shape
     picked = id;
     isForward = true;
-    if (!teams.has(id)) teams.set(id, createTeam(template));
+    if (!teams.has(id)) teams.set(id, savedTeam(template));
     const card = cardOf(template);
     turner.innerHTML = frontFace(card) + backFace(card);
     finishDrawing(turner);
@@ -393,6 +406,7 @@ export function openTeamPicker({
     flyer.hidden = false;
     panel.hidden = false;
     showForm(false);
+    for (const list of [".tp-members", ".tp-removed"]) draw(find(list), ""); // a new team is there at once
     showTeam();
     turn();
     flight = makeFlight();
@@ -477,6 +491,14 @@ export function openTeamPicker({
         if (apply(putBack(team(), key), `${name} is back.`)) {
           find(`[data-member="${key}"] button`)?.focus();
         }
+      },
+    ],
+    [
+      "usual",
+      () => {
+        const template = templates.find(({ id }) => id === picked);
+        apply({ ok: true, team: createTeam(template) }, "The usual team is back.");
+        find('[data-team-action="add"]').focus({ preventScroll: true });
       },
     ],
     [
@@ -566,12 +588,6 @@ export function openTeamPicker({
   document.addEventListener("keydown", onKey, true);
   dialog.dataset.moving = "false";
   showHead();
-  if (!isReducedMotion()) {
-    dialog.animate(
-      { opacity: [0, 1], transform: ["translate3d(0, 12px, 0)", "translate3d(0, 0, 0)"] },
-      { duration: 220, easing: GLIDE },
-    );
-  }
   requestAnimationFrame(() => {
     if (isOpen && !stage.contains(document.activeElement)) {
       grid.querySelector("button:not([disabled])")?.focus({ preventScroll: true });

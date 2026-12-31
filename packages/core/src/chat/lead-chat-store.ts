@@ -14,7 +14,10 @@ const payloadOf = (value: unknown) => JSON.parse(String(value)) as Record<string
 
 export function listLeadChatEvents(db: Database, chatId: string): LeadChatEvent[] {
   return db
-    .prepare("SELECT timestamp, type, payload FROM events WHERE task_id = ? ORDER BY id")
+    .prepare(
+      // The list marks are not part of the conversation (chat-marks.ts).
+      "SELECT timestamp, type, payload FROM events WHERE task_id = ? AND type != 'chat_changed' ORDER BY id",
+    )
     .all(leadChatTaskId(chatId))
     .map((row) => ({
       timestamp: String(row.timestamp),
@@ -61,4 +64,20 @@ export function replaceOlderPlans(db: Database, planId: string): void {
     if (plan?.status !== "proposed") continue;
     rejectPlan(db, older, plan.revision, "replaced by a newer one in the chat");
   }
+}
+
+// What the user wrote in the chat that asked for this plan, newest last. Empty for a plan from elsewhere.
+export function userSaidFor(db: Database, planId: string): string[] {
+  const row = db
+    .prepare(
+      `SELECT json_extract(payload, '$.chatId') AS chat FROM events
+       WHERE task_id >= 'lead-chat:' AND task_id < 'lead-chat;' AND type = 'agent_message'
+       AND json_extract(payload, '$.planRequest') = 1 AND json_extract(payload, '$.planId') = ? LIMIT 1`,
+    )
+    .get(planId);
+  if (typeof row?.chat !== "string") return [];
+  return listLeadChatEvents(db, row.chat)
+    .filter(({ type }) => type === "user_prompt")
+    .map(({ payload }) => String(payload.text))
+    .slice(-6);
 }

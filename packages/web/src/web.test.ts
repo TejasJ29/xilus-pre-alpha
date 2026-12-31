@@ -214,7 +214,7 @@ describe("old token", () => {
   test("the header pill tells the user to open the new link", () => {
     expect(connectionPill(true, "rejected")).toEqual({ tone: "rose", label: OLD_LINK_TEXT, pulse: false });
     expect(OLD_LINK_TEXT).toBe(
-      "The server restarted or the link is old: open the new link printed in the terminal.",
+      "The app was started again, or the link is old: open the new link printed in the terminal.",
     );
   });
 

@@ -39,7 +39,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { setInterval, setTimeout } from "node:timers";
 
@@ -136,7 +136,11 @@ const actionsFile = opt("--actions", "");
 if (actionsFile) {
   /* eslint-disable security/detect-non-literal-fs-filename -- paths given by our own test */
   const actions = JSON.parse(readFileSync(actionsFile, "utf8"));
-  const texts = [...args, stdinText];
+  // Without the folder the app lies in: a step called alpha is not meant by "xilus-pre-alpha". On Windows
+  // the path also comes with its backslashes doubled, inside JSON.
+  const home = join(import.meta.dirname, "../../../../..");
+  const withoutHome = (text) => text.replaceAll(home, "").replaceAll(JSON.stringify(home).slice(1, -1), "");
+  const texts = [...args, stdinText].map(withoutHome);
   const fits = ({ match, once }) =>
     [match].flat().every((part) => texts.some((text) => text.includes(part))) && !(once && existsSync(once));
   const action = actions.find(fits) ?? {};

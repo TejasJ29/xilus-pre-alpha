@@ -6,7 +6,7 @@
 import { escapeHtml, renderPixelLoader } from "./design.js";
 import { changeText, stopFirst } from "./give-step.ts";
 import { refusalText } from "./page-logic.ts";
-import { agentPick, BUTTON, fold, heading, PICK, warning } from "./panel-parts.js";
+import { agentPick, fold, PICK, say, warning } from "./panel-parts.js";
 import {
   ALL_REMOVED,
   carryOver,
@@ -28,33 +28,33 @@ import {
 import { agentName, agentOptions, factsOf, othersOf, startNote } from "./plan-facts.ts";
 import { agentOf, shortTitle } from "./runs.ts";
 
-const SMALL = `${BUTTON} shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]`;
-const BOX =
-  "w-full rounded-[5px] border bg-[#0A0A0B] px-3 py-2 text-xs leading-relaxed text-[#F4F4F5] placeholder-[#71717A] focus:border-[#8B5CF6]/60 focus:outline-none";
-
 const opButton = (op, label, data = "", more = "") =>
-  `<button type="button" data-action="plan-edit" data-op="${op}" ${data} ${more} class="${SMALL}">${escapeHtml(label)}</button>`;
+  `<button type="button" data-action="plan-edit" data-op="${op}" ${data} ${more} class="btn btn-sm">${escapeHtml(label)}</button>`;
+const quietButton = (op, label, data, more) =>
+  `<button type="button" data-action="plan-edit" data-op="${op}" ${data} ${more} class="btn btn-sm btn-quiet">${escapeHtml(label)}</button>`;
+const BIN =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>';
 const idData = (id) => `data-id="${escapeHtml(id)}"`;
 
-const factRows = (facts, more = "") =>
-  `<dl class="${more} grid grid-cols-[96px_1fr] gap-x-3 gap-y-2 text-[11px] leading-relaxed text-[#A1A1AA]">${facts
+const factRows = (facts) =>
+  `<dl class="facts">${facts
     .map(
       ({ label, text, items = [] }) =>
-        `<dt class="text-[#71717A]">${escapeHtml(label)}</dt><dd class="min-w-0 break-words">${escapeHtml(text)}${items.length > 0 ? `<ul class="space-y-0.5 text-[#D4D4D8]">${items.map((item) => `<li class="break-all">${escapeHtml(item)}</li>`).join("")}</ul>` : ""}</dd>`,
+        `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(text)}${items.length > 0 ? `<ul class="files">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}</dd>`,
     )
     .join("")}</dl>`;
 
 // What is said on top when the plan on screen is not the newest any more.
 const newsBox = (news, label) =>
-  `<div role="alert" class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[5px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 p-3">
-    <p class="min-w-0 flex-1 text-xs leading-relaxed text-[#FDE68A]">${escapeHtml(news.text)}</p>
+  `<div role="alert" class="note note-warn note-row">
+    <p>${escapeHtml(news.text)}</p>
     ${news.canShowNew ? opButton("show-new", label) : ""}
   </div>`;
 
 const choicesNote = ({ choicesProblem }) =>
   choicesProblem === null
     ? renderPixelLoader("Loading what the agents may do...")
-    : `<div class="flex items-center gap-3"><p class="min-w-0 flex-1 text-xs text-[#FBBF24]">${escapeHtml(choicesProblem)}</p>${opButton("load-choices", "Try again")}</div>`;
+    : `<div class="note note-warn note-row"><p>${escapeHtml(choicesProblem)}</p>${opButton("load-choices", "Try again")}</div>`;
 
 export function createPlanWindow(page) {
   const { api, drafts, findRun, getPanel, openPanel, redraw } = page;
@@ -86,29 +86,29 @@ export function createPlanWindow(page) {
         ? fold(
             panel,
             `who-${task.id}`,
-            `Who does this and what may it do? <span class="font-normal text-[#A1A1AA]">${escapeHtml(agentName(choices, task.assigned_agent))}</span>`,
+            `<span class="fold-more">Who does this and what may it do?</span> ${escapeHtml(agentName(choices, task.assigned_agent))}`,
             choices === null ? choicesNote(panel) : factRows(factsOf(task, choices)),
           )
         : "";
     return `
-      <li class="rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] p-3">
-        <div class="text-xs leading-relaxed font-medium break-words text-[#F4F4F5]">${index + 1}. ${escapeHtml(title)}</div>
-        ${more ? `<p class="mt-1 text-xs leading-relaxed break-words whitespace-pre-wrap text-[#A1A1AA]">${escapeHtml(more)}</p>` : ""}
-        ${factRows(
-          [
+      <li class="plan-part">
+        <span class="step-number">${index + 1}</span>
+        <div class="min-w-0">
+          <h4 class="plan-name">${escapeHtml(title)}</h4>
+          ${more ? `<p class="say is-soft whitespace-pre-wrap">${escapeHtml(more)}</p>` : ""}
+          ${factRows([
             ...(who === "" ? [agentFact(panel, task, index)] : []),
             { label: "May change", text: "", items: task.allowed_files },
             { label: "Done when", text: task.acceptance_test },
             ...(numbers.length > 0 ? [{ label: "Waits for", text: stepNames(numbers) }] : []),
-          ],
-          "mt-2",
-        )}
-        ${who}
+          ])}
+          ${who}
+        </div>
       </li>`;
   }
 
-  const unsavedBox = `<div class="mt-4 rounded-[5px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 p-3 text-xs leading-relaxed text-[#FDE68A]">You have changes that are not saved. They are not in the plan below.</div>`;
-  const savedBox = `<p role="status" class="mt-4 rounded-[5px] border border-[#22C55E]/30 bg-[#22C55E]/10 px-3 py-2 text-xs text-[#86EFAC]">Your changes are saved. Nothing has started yet.</p>`;
+  const unsavedBox = warning("You have changes that are not saved. They are not in the plan below.");
+  const savedBox = `<p role="status" class="note">Your changes are saved. Nothing has started yet.</p>`;
 
   function planPanel(panel, button) {
     const { plan, news, choices } = panel;
@@ -131,8 +131,8 @@ export function createPlanWindow(page) {
         ${news ? newsBox(news, "Show the new version") : ""}
         ${isUnsaved ? unsavedBox : ""}
         ${panel.isSaved && !news && !isUnsaved ? savedBox : ""}
-        ${heading("Goal")}<p class="text-xs leading-relaxed break-words whitespace-pre-wrap text-[#A1A1AA]">${escapeHtml(plan.goal)}</p>
-        ${heading("Steps")}<ol class="space-y-2">${tasks.map((task, index) => stepHtml(panel, task, index)).join("")}</ol>
+        <h3 class="sr-only">Goal</h3><p class="say plan-goal">${escapeHtml(plan.goal)}</p>
+        <h3 class="sr-only">Steps</h3><ol class="rows">${tasks.map((task, index) => stepHtml(panel, task, index)).join("")}</ol>
         ${others}`,
       note: isUnsaved
         ? "Save them or throw them away, then you can approve."
@@ -151,23 +151,22 @@ export function createPlanWindow(page) {
     const problem = panel.fieldProblem;
     const isWrong = problem?.field === field && problem.stepIds.includes(step.id);
     const ties = `aria-describedby="${escapeHtml(`${id}-hint${isWrong ? ` ${id}-problem` : ""}`)}" ${isWrong ? 'aria-invalid="true"' : ""}`;
-    const border = isWrong ? "border-[#EF4444]/70" : "border-[#27272A]";
     const text = escapeHtml(label);
     const inner = `
-      ${isGroup ? `<legend class="text-xs font-medium text-[#F4F4F5]">${text}</legend>` : `<label for="${escapeHtml(id)}" class="text-xs font-medium text-[#F4F4F5]">${text}</label>`}
-      <p id="${escapeHtml(id)}-hint" class="mt-0.5 mb-1.5 text-[11px] leading-relaxed text-[#A1A1AA]">${escapeHtml(hint)}</p>
-      ${box(escapeHtml(id), ties, border)}
-      ${isWrong ? `<p id="${escapeHtml(id)}-problem" class="mt-1.5 text-xs leading-relaxed text-[#F87171]">${escapeHtml(problem.text)}</p>` : ""}`;
+      ${isGroup ? `<legend>${text}</legend>` : `<label for="${escapeHtml(id)}" class="field-name">${text}</label>`}
+      <p id="${escapeHtml(id)}-hint" class="field-hint">${escapeHtml(hint)}</p>
+      ${box(escapeHtml(id), ties)}
+      ${isWrong ? `<p id="${escapeHtml(id)}-problem" class="field-problem">${escapeHtml(problem.text)}</p>` : ""}`;
     return isGroup
-      ? `<fieldset id="${escapeHtml(id)}" tabindex="-1" ${ties} class="focus:outline-none">${inner}</fieldset>`
+      ? `<fieldset id="${escapeHtml(id)}" tabindex="-1" ${ties} class="min-w-0 focus:outline-none">${inner}</fieldset>`
       : `<div>${inner}</div>`;
   }
 
   const textField = (panel, step, field, { rows, max, isMono = false, ...rest }) =>
     fieldHtml(panel, step, field, {
       ...rest,
-      box: (id, ties, border) =>
-        `<textarea id="${id}" data-step="${escapeHtml(step.id)}" data-field="${field}" rows="${rows}" ${max ? `maxlength="${max}"` : ""} ${ties} class="${BOX} ${border} resize-y ${isMono ? "font-mono text-[11px]" : ""}">\n${escapeHtml(step[field])}</textarea>`,
+      box: (id, ties) =>
+        `<textarea id="${id}" data-step="${escapeHtml(step.id)}" data-field="${field}" rows="${rows}" ${max ? `maxlength="${max}"` : ""} ${ties} class="field field-area ${isMono ? "is-code" : ""}">\n${escapeHtml(step[field])}</textarea>`,
     });
 
   function waitsField(panel, draft, step) {
@@ -179,10 +178,10 @@ export function createPlanWindow(page) {
       hint: "It begins when the ticked steps are done. With nothing ticked it can begin right away.",
       isGroup: true,
       box: () =>
-        `<div class="space-y-1.5">${others
+        `<div class="picks">${others
           .map(
             (other) =>
-              `<label class="${PICK}"><input type="checkbox" id="wait-${escapeHtml(step.id)}-${escapeHtml(other.id)}" data-step="${escapeHtml(step.id)}" data-wait="${escapeHtml(other.id)}" ${ticked.has(other.id) ? "checked" : ""} class="mt-0.5 shrink-0 accent-[#8B5CF6]" /><span class="min-w-0 break-words text-[#D4D4D8]">${other.number}. ${escapeHtml(shortTitle(other.goal))}</span></label>`,
+              `<label class="${PICK}"><input type="checkbox" id="wait-${escapeHtml(step.id)}-${escapeHtml(other.id)}" data-step="${escapeHtml(step.id)}" data-wait="${escapeHtml(other.id)}" ${ticked.has(other.id) ? "checked" : ""} /><span class="min-w-0 break-words">${other.number}. ${escapeHtml(shortTitle(other.goal))}</span></label>`,
           )
           .join("")}</div>`,
     });
@@ -197,7 +196,7 @@ export function createPlanWindow(page) {
       box: () =>
         choices === null
           ? choicesNote(panel)
-          : `<div class="space-y-1.5">${agentOptions(choices, step.agent)
+          : `<div class="picks">${agentOptions(choices, step.agent)
               .map((option) =>
                 agentPick(
                   option,
@@ -209,8 +208,8 @@ export function createPlanWindow(page) {
   }
 
   const questionHtml = ({ text, withThem }, step) => `
-    <div class="mt-3 rounded-[5px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 p-3">
-      <p class="text-xs leading-relaxed text-[#FDE68A]">${escapeHtml(text)}</p>
+    <div class="note note-warn mt-0! mb-3">
+      <p>${escapeHtml(text)}</p>
       <div class="mt-2.5 flex flex-wrap gap-2">
         ${opButton("keep", "Keep it", idData(step.id))}
         ${opButton("remove-one", `Remove only step ${step.number}`, idData(step.id))}
@@ -221,29 +220,32 @@ export function createPlanWindow(page) {
   function editCard(panel, draft, step) {
     const title = escapeHtml(shortTitle(step.goal) || "No text yet");
     if (step.isRemoved) {
-      return `<li class="flex items-center gap-3 rounded-[5px] border border-dashed border-[#27272A] px-3 py-2.5">
-        <span class="min-w-0 flex-1 truncate text-xs text-[#71717A] line-through">${step.number}. ${title}</span>
-        <span class="shrink-0 text-[11px] text-[#A1A1AA]">Removed</span>${opButton("put-back", "Put back", idData(step.id), `aria-label="Put step ${step.number} back"`)}
+      return `<li class="line-step is-removed">
+        <span class="step-number">${step.number}</span>
+        <div class="is-wide"><div class="plan-name">${title}</div><div class="line-about">Removed</div></div>
+        ${quietButton("put-back", "Put back", idData(step.id), `aria-label="Put step ${step.number} back"`)}
       </li>`;
     }
     const isOpen = panel.openSteps.has(step.id);
     const question = panel.asksAbout === step.id ? removeQuestion(draft, step.id) : null;
     const isWrong = panel.fieldProblem?.stepIds.includes(step.id);
+    const isChanged = isStepChanged(draft, step);
     const about = `step ${step.number}`;
     return `
-      <li data-edit-step="${escapeHtml(step.id)}" class="rounded-[5px] border ${isWrong ? "border-[#EF4444]/50" : "border-[#1F1F23]"} bg-[#0D0D0F] p-3">
-        <div class="flex items-center gap-2.5">
-          <div class="min-w-0 flex-1">
-            <div class="text-xs font-medium break-words text-[#F4F4F5]">${step.number}. ${title}</div>
-            <div class="mt-0.5 text-[11px] text-[#A1A1AA]">${escapeHtml(agentName(panel.choices, step.agent))}${isStepChanged(draft, step) ? '<span class="text-[#C4B5FD]"> · Changed, not saved</span>' : ""}</div>
+      <li data-edit-step="${escapeHtml(step.id)}">
+        <div class="line-step">
+          <span class="step-number">${step.number}</span>
+          <div class="is-wide">
+            <div class="plan-name">${title}</div>
+            <div class="line-about"><span>${escapeHtml(agentName(panel.choices, step.agent))}</span>${isChanged ? '<span class="text-iris-text">Changed, not saved</span>' : ""}${isWrong ? '<span class="text-rose">Look at this one</span>' : ""}</div>
           </div>
-          ${opButton("toggle", isOpen ? "Close" : "Change", idData(step.id), `aria-expanded="${isOpen}" aria-label="${isOpen ? "Close" : "Change"} ${about}"`)}
-          ${opButton("remove", "Remove", idData(step.id), `aria-label="Remove ${about}"`)}
+          ${quietButton("toggle", isOpen ? "Close" : "Change", idData(step.id), `aria-expanded="${isOpen}" aria-label="${isOpen ? "Close" : "Change"} ${about}"`)}
+          <button type="button" data-action="plan-edit" data-op="remove" ${idData(step.id)} aria-label="Remove ${about}" title="Remove" class="icon-btn">${BIN}</button>
         </div>
         ${question === null ? "" : questionHtml(question, step)}
         ${
           isOpen
-            ? `<div class="mt-3 space-y-4 border-t border-[#1F1F23] pt-3">
+            ? `<div class="edit-fields">
           ${textField(panel, step, "goal", { rows: 4, max: 8000, label: "What should it do?", hint: "The first line is the name of the step." })}
           ${textField(panel, step, "files", { rows: 3, isMono: true, label: "Which files may it change?", hint: "One per line. A whole folder ends with /, such as src/. New files count too." })}
           ${textField(panel, step, "test", { rows: 2, max: 500, label: "How can one tell that it is done?", hint: "The agent and the reviewer read this. The app does not test it by itself." })}
@@ -263,8 +265,9 @@ export function createPlanWindow(page) {
       body: `
         ${news === null ? "" : newsBox(news, "Take the new version, keep what I typed")}
         ${panel.isCarried ? warning("This is the newest version now, with your changes on top. Look it over before you save.") : ""}
-        <p class="mt-4 mb-3 text-xs leading-relaxed text-[#A1A1AA]">Nothing has started yet. When you save, the app checks the plan again.${page.hasChat(panel.plan.id) ? " If you ask the Lead for a change later, it makes new steps without your changes here." : ""}</p>
-        <ol class="space-y-2">${draft.steps.map((step) => editCard(panel, draft, step)).join("")}</ol>`,
+        ${say("Nothing has started yet. When you save, the app checks the plan again.")}
+        ${page.hasChat(panel.plan.id) ? '<p class="small-print">If you ask the Lead for a change later, it makes new steps without your changes here.</p>' : ""}
+        <ol class="rows mt-3">${draft.steps.map((step) => editCard(panel, draft, step)).join("")}</ol>`,
       // The message is at the top, and the user may be far down.
       note: news === null ? "" : "Read the message at the top first. What you typed stays.",
       buttons:

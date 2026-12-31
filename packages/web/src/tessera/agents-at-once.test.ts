@@ -42,7 +42,9 @@ describe("what the page says", () => {
   });
 
   test("a pause comes first", () => {
-    expect(agentsText(view(), true)).toBe("No agent starts now: your Claude allowance is running low.");
+    expect(agentsText(view(), true)).toBe(
+      "No Claude agent starts now: your Claude allowance is running low.",
+    );
   });
 
   test("the small texts, also before anything is loaded", () => {

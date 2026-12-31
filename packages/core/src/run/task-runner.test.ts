@@ -17,6 +17,7 @@ import { readyRegistry } from "../agents/test-helpers.ts";
 import { git, replaceGitFile } from "../gate/test-helpers.ts";
 import { killTree } from "../process-tree.ts";
 import { recordReadings } from "../storage/allowance.ts";
+import { saveAutoPick } from "../storage/auto-pick.ts";
 import { openDatabase, type Database } from "../storage/db.ts";
 import { listEvents, saveEvent } from "../storage/events.ts";
 import { closeProposedPlan, createPlan, markPlanProposed } from "../storage/plans.ts";
@@ -86,6 +87,8 @@ beforeEach(() => {
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "first");
   db = openDatabase(":memory:");
+  // These are about a step that stays with its agent; hand-over.test.ts has the handing on.
+  saveAutoPick(db, false);
 });
 afterEach(async () => {
   vi.mocked(killTree).mockReset(); // back to the real one
@@ -589,7 +592,7 @@ describe("several tasks", () => {
     await stopRunning();
     expect(running()).toEqual([]);
     expect(statuses(ids)).toEqual(["blocked", "blocked", "blocked", "todo"]);
-    expect(latestBlockedReason(db, ids[0]!)).toBe("the builder was stopped");
+    expect(latestBlockedReason(db, ids[0]!)).toBe("the app was closed while this step was running");
     expect(start(later.planId)).toMatchObject({ ok: false, reason: "the server is shutting down" });
     // Signal 0 only asks whether the process exists. The builder's own child must be gone too.
     await expect

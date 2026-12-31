@@ -1,0 +1,247 @@
+/* The decisions page (decisions-view.js): a quiet list, one day after the other. The rules are in DESIGN.md. */
+.decisions {
+  position: relative;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+}
+.decisions-head {
+  display: flex;
+  min-height: 44px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 6px max(16px, (100% - 800px) / 2);
+}
+.decisions-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none; /* the page keeps the place itself, the same in every browser */
+  padding: 0 max(16px, (100% - 800px) / 2) 48px;
+  > :has(> .board-empty, > .decisions-wait) {
+    height: 100%;
+  }
+}
+/* The day one is in stays in sight. */
+.decision-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 12px 6px;
+  background: var(--color-surface);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-faint);
+}
+.decision {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  transition: background-color 160ms ease;
+  &[data-action] {
+    cursor: pointer;
+    &:hover {
+      background: var(--color-raised);
+      transition-duration: 0s;
+    }
+  }
+  /* The whole line can be pressed, so the whole line shows where the keyboard is. */
+  &:has(> .decision-what:focus-visible) {
+    outline: 2px solid var(--color-iris);
+    outline-offset: -2px;
+  }
+  time {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    line-height: 21px;
+    white-space: nowrap;
+    color: var(--color-faint);
+  }
+  /* The same as in the line above: there for who looks, but not said again. */
+  time.is-said {
+    color: var(--color-ghost);
+  }
+}
+.decision-sign {
+  display: flex;
+  height: 21px;
+  align-items: center;
+  justify-content: center;
+}
+.decision-you {
+  fill: var(--color-bright);
+}
+.decision-checks {
+  fill: var(--color-faint);
+}
+.decision-what {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--color-body);
+  > b {
+    font-weight: 400;
+    color: var(--color-bright);
+  }
+  /* The page's own ring is outside all layers, and would be a second one inside that of the line. */
+  &:focus-visible {
+    outline: none !important;
+  }
+}
+.decision-body {
+  grid-column: 2 / -1;
+  max-width: 660px;
+  line-height: 20px; /* whole pixels, so that a line that is being read stays exactly where it is */
+  overflow-wrap: anywhere;
+  color: var(--color-soft);
+}
+.decision-why {
+  margin-top: 1px;
+  white-space: pre-line;
+}
+.decision-more {
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--color-faint);
+  transition: color 160ms ease;
+  &:hover {
+    transition-duration: 0s;
+    color: var(--color-bright);
+  }
+  &.is-fold {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin-top: 1px;
+    font-size: 13px;
+    color: var(--color-soft);
+    &:hover {
+      color: var(--color-bright);
+    }
+    > svg {
+      width: 14px;
+      height: 14px;
+      transition: rotate 200ms var(--ease-out);
+    }
+    &[aria-expanded="true"] > svg {
+      rotate: 90deg;
+    }
+  }
+}
+/* Step, agent and reason side by side, each as wide as it needs. */
+.decision-steps {
+  display: grid;
+  grid-template-columns: fit-content(240px) fit-content(150px) minmax(0, 1fr);
+  gap: 5px 20px;
+  padding: 5px 0 3px;
+  > li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+}
+.decision-step {
+  color: var(--color-body);
+}
+.decision-because {
+  color: var(--color-faint);
+}
+.decision-each > li {
+  display: flex;
+  gap: 12px;
+  padding-top: 3px;
+  white-space: pre-line;
+}
+.decisions-older {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 14px;
+}
+/* News while the user reads further down. */
+.decisions-new {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  z-index: 2;
+  translate: -50% 0;
+}
+.decisions-up {
+  display: flex;
+  height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 9px;
+  border-radius: 10px;
+  background: var(--color-lift);
+  box-shadow: var(--shadow-window);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-body);
+  animation: comeDown 200ms var(--ease-out);
+  &:hover {
+    background: var(--color-press);
+    color: var(--color-bright);
+  }
+  > svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+/* An answer comes nearly at once. Only when it does not, a word is needed. */
+.decisions-wait {
+  height: 100%;
+  animation: fadeIn 200ms 400ms ease backwards;
+}
+.decisions-window {
+  margin-inline: -12px;
+  .decision-day {
+    position: static;
+    padding-top: 6px;
+    background: none;
+  }
+}
+.decisions-save > svg {
+  width: 14px;
+  height: 14px;
+}
+.reduced-motion .decisions-up {
+  animation: none;
+}
+
+@media (max-width: 760px) {
+  .decisions-scroll {
+    padding-inline: 8px;
+  }
+  .decisions-head {
+    padding-inline: 12px;
+  }
+  .decision {
+    padding-inline: 8px;
+    column-gap: 10px;
+  }
+  .decision-day {
+    padding-inline: 8px;
+  }
+  .decisions-window {
+    margin-inline: -8px;
+  }
+  .decisions-save > span {
+    display: none;
+  }
+  .decision-steps {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 7px 14px;
+  }
+  .decision-because {
+    grid-column: 1 / -1;
+    font-size: 12px;
+  }
+}

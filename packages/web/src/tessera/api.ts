@@ -1,6 +1,6 @@
 // Requests to the local server for the Tessera screen, and the live connection that tells it when to
 // ask again. The server decides everything; the screen only shows it and sends the user's decisions.
-import { parseEventList } from "../events.ts";
+import { parseEventList, type AppEvent } from "../events.ts";
 import { delayAfterDrop, FIRST_DELAY_MS, nextDelay, withJitter } from "../reconnect.ts";
 import { createSseParser } from "../sse.ts";
 import { OLD_LINK_TEXT } from "../token.ts";
@@ -67,10 +67,10 @@ export function createApi(token: string): Api {
 }
 
 // Follows the server's event stream for as long as the page is open. `onChange` is called when
-// something happened, and after every reconnect, because events may have been missed.
+// something happened, and after every reconnect, because events may have been missed: then without any.
 export function followEvents(
   token: string,
-  onChange: () => void,
+  onChange: (events?: AppEvent[]) => void,
   onConnection: (connection: Connection) => void,
 ): void {
   const headers = { Authorization: `Bearer ${token}` };
@@ -96,7 +96,7 @@ export function followEvents(
       if (done) return "dropped";
       const { events, overflow } = parser.push(value);
       for (const event of events) lastId = Math.max(lastId, event.id);
-      if (events.length > 0) onChange();
+      if (events.length > 0) onChange(events);
       if (overflow) {
         await reader.cancel();
         return "dropped";

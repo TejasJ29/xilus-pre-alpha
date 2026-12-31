@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { OLD_LINK_TEXT } from "../token.ts";
-import { connectionNote, focusKey, notAskedText, refusalText, replyWarning } from "./page-logic.ts";
+import {
+  connectionNote,
+  focusKey,
+  notAskedText,
+  pickedUpText,
+  refusalText,
+  replyWarning,
+} from "./page-logic.ts";
 
 describe("what a successful reply still has to say", () => {
   test.each([null, {}, { leftover: [] }, { folderLeftBehind: false, maybeInMain: false }])(
@@ -85,5 +92,21 @@ describe("a page that hears nothing from the app any more", () => {
     expect(connectionNote("connected", false)).toBeNull();
     expect(connectionNote("connected", true)).toBeNull();
     expect(connectionNote("reconnecting", false)).toBeNull();
+  });
+});
+
+describe("what a start of the app picked up", () => {
+  test("is one short line", () => {
+    expect(pickedUpText({ steps: 2, checks: 0, plans: 0, answers: 1 })).toBe(
+      "Picked up where you left off: 2 steps and 1 chat answer.",
+    );
+    expect(pickedUpText({ steps: 0, checks: 1, plans: 1, answers: 1 })).toBe(
+      "Picked up where you left off: 1 check, 1 plan and 1 chat answer.",
+    );
+  });
+
+  test("says nothing when there was nothing", () => {
+    expect(pickedUpText(null)).toBeNull();
+    expect(pickedUpText({ steps: 0, checks: 0, plans: 0, answers: 0, held: 1 })).toBeNull();
   });
 });

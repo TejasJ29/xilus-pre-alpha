@@ -1,4 +1,6 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- temp paths made by this test */
+import { chatTaskId } from "../storage/chats.ts";
+import { saveEvent } from "../storage/events.ts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { listEvents } from "../storage/events.ts";
@@ -192,7 +194,22 @@ describe("a chat", () => {
     }
     const list = f.runner.list();
     expect(list).toHaveLength(50);
-    expect(list[0]).toEqual({ id: "c54", title: "y".repeat(100), createdAt: "2026-01-01T00:00:00Z" });
+    const first = { id: "c54", title: "y".repeat(100), createdAt: "2026-01-01T00:00:00Z" };
+    expect(list[0]).toEqual({ ...first, pinned: false, archived: false });
+  });
+
+  test("keeps a pinned chat in the list however old, and archived ones take no room from the others", () => {
+    for (let i = 0; i < 55; i++) {
+      const payload = { chatId: `c${i}`, chatStart: true, text: `chat ${i}` };
+      saveEvent(f.db, { type: "user_prompt", taskId: chatTaskId(`c${i}`), payload });
+    }
+    expect(f.runner.change("c0", { pinned: true, title: "  Kept  " }).ok).toBe(true);
+    expect(f.runner.change("c54", { archived: true }).ok).toBe(true);
+    const list = f.runner.list();
+    expect(list.filter((chat) => !chat.pinned && !chat.archived)).toHaveLength(50);
+    expect(list.at(-1)).toMatchObject({ id: "c0", title: "Kept", pinned: true });
+    expect(list[0]).toMatchObject({ id: "c54", archived: true });
+    expect(f.runner.change("nope", { pinned: true })).toEqual({ ok: false, kind: "not_found" });
   });
 });
 
@@ -249,7 +266,8 @@ describe("limits and stopping", () => {
     await f.runner.stopRunning();
     expect(f.runner.running()).toEqual([]);
     for (const id of ids) {
-      expect(f.runner.get(id)).toMatchObject({ state: "failed", reason: "the app was closed" });
+      // Nothing is saved: it is asked again at the next start (pick-up.test.ts).
+      expect(f.runner.get(id)).toMatchObject({ state: "failed", reason: CUT_OFF });
     }
     expect(f.runner.start("c")).toMatchObject({ reason: "the server is shutting down" });
   });

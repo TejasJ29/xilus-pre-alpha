@@ -101,7 +101,11 @@ test("says when a project cannot be built in", () => {
   const projects = open();
   expect(projects.view().problem).toBeNull();
   projects.choose(idOf(projects, "site"));
-  expect(projects.view().problem).toMatch(/no "check" script/);
+  // Without a check the app adds one when work starts, so that is no problem.
+  expect(projects.view().problem).toBeNull();
+  writeFileSync(join(home, "Projects/work/site/package.json"), "{ broken");
+  git(join(home, "Projects/work/site"), "commit", "-q", "-a", "-m", "broken");
+  expect(projects.view().problem).toMatch(/cannot be read as JSON/);
 });
 
 test("a project it has worked on before stays in the list, wherever it is", () => {

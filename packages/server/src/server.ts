@@ -11,10 +11,15 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { Database } from "../../core/src/storage/db.ts";
 import { listEvents, listLatestEvents } from "../../core/src/storage/events.ts";
+import { registerGithubRoutes, type GithubActions } from "./github-routes.ts";
+import { registerActivityRoutes } from "./activity-routes.ts";
+import { registerStepLogRoutes } from "./step-log-routes.ts";
+import { registerReportRoutes } from "./report-routes.ts";
 import { registerAgentRoutes, type ConnectionActions } from "./agent-routes.ts";
 import type { Attachments } from "../../core/src/storage/attachments.ts";
 import { registerAttachmentRoutes } from "./attachment-routes.ts";
 import { registerChatRoutes, type ChatActions } from "./chat-routes.ts";
+import { registerDecisionRoutes } from "./decision-routes.ts";
 import { registerLeadChatRoutes, type LeadChatActions } from "./lead-chat-routes.ts";
 import { registerPlanRoutes, type PlanningConfig } from "./plan-routes.ts";
 import { registerProjectRoutes, type ProjectActions } from "./project-routes.ts";
@@ -58,7 +63,19 @@ export type ServerOptions = {
   previews?: PreviewActions; // the same
   connections?: ConnectionActions; // the same
   projects?: ProjectActions; // the same
+  github?: GithubActions; // the same
+  pickup?: () => PickedUp | null; // what this start of the app picked up again, for one line on the page
   limits?: Partial<ServerLimits>;
+};
+
+// `id` is new at every start, so that a page says it only once.
+export type PickedUp = {
+  id: string;
+  steps: number;
+  checks: number;
+  plans: number;
+  answers: number;
+  held: number;
 };
 
 const MAX_STREAMS = 10;
@@ -305,7 +322,13 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   registerPlanRoutes(app, db, planning, runner.reviewState, fail);
   registerAgentRoutes(app, planning.agents, options.connections, fail);
   registerRunRoutes(app, runner, fail);
+  if (options.github) registerGithubRoutes(app, options.github, fail);
+  app.get("/api/pickup", async () => options.pickup?.() ?? null);
   registerUsageRoutes(app, db, planning, fail);
+  registerDecisionRoutes(app, db, fail);
+  registerActivityRoutes(app, db, fail);
+  registerStepLogRoutes(app, db, fail);
+  registerReportRoutes(app, db, fail);
   if (options.projects) registerProjectRoutes(app, options.projects, fail);
   if (options.chat) registerChatRoutes(app, options.chat, options.attachments, fail);
   if (options.leadChat) registerLeadChatRoutes(app, options.leadChat, options.attachments, fail);

@@ -11,6 +11,7 @@ import { clean, holdsKey } from "../runner/redact.ts";
 import type { RunExtras } from "../runner/run-agent.ts";
 import { runReader, type ReaderResult } from "../runner/run-reader.ts";
 import { allowancePause } from "../storage/allowance.ts";
+import { HELD_ANSWER } from "../storage/resume.ts";
 import type { Projects } from "../run/projects.ts";
 import {
   filesIn,
@@ -22,9 +23,12 @@ import {
 import type { Database } from "../storage/db.ts";
 import { saveEvent, type NewEvent } from "../storage/events.ts";
 import { getPlan } from "../storage/plans.ts";
+import { listPlanTasks } from "../storage/tasks.ts";
 import type { PlanTeam } from "../templates/plan-team.ts";
 import { listBuildRoles } from "../templates/roles.ts";
+import { KEY_IN_TEXT, listedChats, readChatMarks, saveChatChange, type ChatChange } from "./chat-marks.ts";
 import {
+  APP_CLOSED,
   CHAT_TIME_LIMIT_MS,
   CUT_OFF,
   MAX_CHAT_TEXT,
@@ -35,6 +39,7 @@ import {
 } from "./chat-runner.ts";
 import { parseLeadAnswer, type LeadFix, type LeadProposal } from "./lead-chat-answer.ts";
 import { buildLeadChatPrompt } from "./lead-chat-prompt.ts";
+import { createWaitingAnswers, lastQuestions } from "./pick-up.ts";
 import {
   leadChatTaskId,
   leadRunTaskId,
@@ -51,8 +56,8 @@ const TITLE_CHARS = 100;
 const PLANS_TOLD = 3; // the newest plans of the chat the Lead is told about
 const SECRET_IN_GOAL =
   "the Lead's goal holds something that looks like a real password or key, so it was not used; ask for the goal again without it";
-export const KEY_IN_TEXT =
-  "the text holds something that looks like a real key or password; take it out first";
+export { KEY_IN_TEXT };
+const AT_WORK = "its agents are still at work; archive it when they are done";
 
 // Shown while the log has no request for the plan of a proposal. Both are saved in one go, so that is only
 // so when something went wrong in between.
@@ -95,6 +100,10 @@ export type LeadChatSummary = {
   createdAt: string;
   planIds: string[]; // oldest first
   project: string; // the name of the project it is about
+  state: TurnState; // of its newest answer
+  turns: number;
+  pinned: boolean;
+  archived: boolean;
 };
 
 export type PlanRequest = { ok: true; planId: string } | ChatRefusal;
@@ -102,6 +111,7 @@ export type PlanRequest = { ok: true; planId: string } | ChatRefusal;
 export type PlanStart = { ok: true; planId: string } | { ok: false; error: string; pausedUntil?: string };
 
 export type MessageExtras = { planMode?: boolean; files?: AttachedFile[] };
+export type ChatFolder = { ok: true; dir: string } | ChatRefusal;
 
 export type LeadChatRunner = {
   // `team` is checked already (plan-team.ts). It stays the same for the whole chat.
@@ -109,9 +119,14 @@ export type LeadChatRunner = {
   send: (chatId: string, text: string, extras?: MessageExtras) => ChatResult;
   stop: (chatId: string) => ChatResult;
   requestPlan: (chatId: string) => PlanRequest;
+  change: (chatId: string, change: ChatChange) => ChatResult; // its name, pinned, archived
   get: (chatId: string) => LeadChat | null;
   list: () => LeadChatSummary[];
+  folder: (chatId: string) => ChatFolder; // of its project; only for the app itself, never for the page
   running: () => string[]; // in words for the user; empty when idle
+  // Call once at startup, after the plans that were being made: asks again what was being answered when the
+  // app was closed, and asks for the plan of an answer that never got to it. How many answers.
+  resume: () => number;
   stopRunning: () => Promise<void>; // after this nothing new starts
 };
 
@@ -127,6 +142,7 @@ export type LeadChatConfig = {
   command?: string; // tests pass a fake program
   extras?: RunExtras;
   timeoutMs?: number; // only tests shorten it
+  again?: number[]; // waits before a message is asked again after the Lead's run failed
 };
 
 const NEEDS_GIT =
@@ -225,10 +241,44 @@ type Running = { stop: (reason: string) => void; done: Promise<void> };
 
 export function createLeadChatRunner(db: Database, config: LeadChatConfig): LeadChatRunner {
   const { projects, scratchDir, attachments, command, extras, model = LEAD_CHAT_MODEL } = config;
-  const { timeoutMs = CHAT_TIME_LIMIT_MS } = config;
+  const { timeoutMs = CHAT_TIME_LIMIT_MS, again = [] } = config;
   if (!isAbsolute(scratchDir)) throw new Error("scratchDir must be an absolute path");
   const running = new Map<string, Running>();
   let closed = false;
+  const waiting = createWaitingAnswers(db, {
+    canStart: () => !closed && running.size < MAX_RUNNING_CHATS && allowancePause(db) === null,
+    start(chatId) {
+      const chat = readChat(db, chatId, false)!;
+      const { text, planMode, files } = chat.turns.at(-1)!;
+      answer(chatId, chat, { text, planMode, files }, chat.turns.slice(0, -1), { isAgain: true });
+    },
+    giveUp: (chatId) => saveFailure(chatId, HELD_ANSWER),
+  });
+  // Failed, and about to be asked again by itself.
+  const repeating = new Map<string, ReturnType<typeof setTimeout>>();
+  const isAnswering = (chatId: string) => running.has(chatId) || waiting.has(chatId) || repeating.has(chatId);
+  const tried = new Map<string, number>(); // by chat: how often the present message has failed
+
+  // True if it will be asked again. Not once the app is closing.
+  function repeat(chatId: string): boolean {
+    const n = tried.get(chatId) ?? 0;
+    const wait = again.at(n);
+    if (wait === undefined || closed) return false;
+    tried.set(chatId, n + 1);
+    const timer = setTimeout(() => {
+      repeating.delete(chatId);
+      const chat = readChat(db, chatId, false)!;
+      const { text, planMode, files } = chat.turns.at(-1)!;
+      try {
+        answer(chatId, chat, { text, planMode, files }, chat.turns.slice(0, -1), { isAgain: true });
+      } catch (err) {
+        console.error(`could not ask chat ${chatId} again: ${clean(String(err), 200)}`);
+      }
+    }, wait);
+    timer.unref();
+    repeating.set(chatId, timer);
+    return true;
+  }
 
   function refusal(): ChatRefusal | null {
     if (closed) return busy("the server is shutting down");
@@ -279,29 +329,43 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       // Claude can refuse in the middle of an answer. A run with tools it must not have stays a failure.
       const pause = result.init !== null && toolProblem !== null ? null : allowancePause(db);
       if (pause !== null) return saveFailure(chatId, pauseText(pause), pause.until);
-      return saveFailure(chatId, failure);
+      const canRepeat = !result.mayStillRun && toolProblem === null && result.init?.refusal === undefined;
+      return canRepeat && repeat(chatId) ? undefined : saveFailure(chatId, failure);
     }
     const answer = parseLeadAnswer(result.resultText);
-    if (answer === null) return saveFailure(chatId, "the Lead gave an answer the app could not read");
+    if (answer === null) {
+      return repeat(chatId)
+        ? undefined
+        : saveFailure(chatId, "the Lead gave an answer the app could not read");
+    }
     if (answer === "goal_holds_secret") return saveFailure(chatId, SECRET_IN_GOAL);
     const planId = planIdsOf(db, chatId).at(-1);
     // Without a plan there is nothing to correct, and in plan mode nothing is.
     const fix =
       answer.fix === null || planId === undefined || crew.planMode ? null : { ...answer.fix, planId };
     save(chatId, "agent_message", { text: answer.message, ...answer, fix }, "lead");
-    // In plan mode it waits for the user: requestPlan.
+    // In plan mode it waits for the user: requestPlan. While the app closes, the next start asks (resume).
     if (answer.proposal === null || crew.planMode || closed) return;
     // Older plans that wait for Start stay until this one is ready (replaceOlderPlans).
     askForPlan(chatId, answer.proposal.goal, crew);
   }
 
-  function answer(chatId: string, crew: Crew, { text, planMode, files }: Message, before: LeadTurn[]): void {
+  // `isAgain`: the message is in the log already.
+  function answer(
+    chatId: string,
+    crew: Crew,
+    { text, planMode, files }: Message,
+    before: LeadTurn[],
+    { isAgain = false } = {},
+  ): void {
+    if (!isAgain) tried.delete(chatId);
     const { template, team, project } = crew;
     const about = project === null ? {} : { project };
     const start = before.length === 0 ? { leadChatStart: true, template, team, ...about } : {};
     const mode = planMode ? { planMode } : {};
     const typed = cleanTyped(text, MAX_STORED_CHARS);
-    save(chatId, "user_prompt", { source: "dashboard", ...start, ...mode, text: typed, files });
+    const asked = { source: "dashboard", resumable: true, ...start, ...mode, text: typed, files };
+    if (!isAgain) save(chatId, "user_prompt", asked);
     const projectDir = folderOf(chatId, project);
     if (projectDir === null) return saveFailure(chatId, PROJECT_GONE);
     let folder: ReturnType<typeof leadFolder>;
@@ -354,12 +418,16 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       .then((result) => {
         if (result.mayStillRun) console.error(`kept ${folder.cwd}: the Lead may still use it`);
         else folder.remove();
-        saveAnswer(chatId, { template, team, project, planMode }, result, stopReason);
+        // Nothing is saved when the app closes: the message is asked again at the next start.
+        if (stopReason !== APP_CLOSED) {
+          saveAnswer(chatId, { template, team, project, planMode }, result, stopReason);
+        }
       })
       // The turn then reads as cut off. Only a short line: never the answer, which may hold secrets.
       .catch((err: unknown) => console.error(`could not save chat ${chatId}: ${clean(String(err), 200)}`))
       .finally(() => {
         running.delete(chatId);
+        waiting.drain();
       });
     const stop = (reason: string) => {
       stopReason ??= reason;
@@ -393,7 +461,7 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     const checked = checkText(text);
     const chat = readChat(db, chatId, false);
     if (chat === null) return notFound;
-    if (running.has(chatId)) return busy("the chat is still answering");
+    if (isAnswering(chatId)) return busy("the chat is still answering");
     const refused = refusal();
     if (refused !== null) return refused;
     answer(chatId, chat, { text: checked, planMode, files }, chat.turns);
@@ -406,6 +474,13 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
       run.stop("stopped by the user");
       return { ok: true, chatId };
     }
+    if (repeating.has(chatId) || waiting.has(chatId)) {
+      clearTimeout(repeating.get(chatId));
+      repeating.delete(chatId);
+      waiting.delete(chatId);
+      saveFailure(chatId, "stopped by the user");
+      return { ok: true, chatId };
+    }
     return readChat(db, chatId, false) === null ? notFound : busy("the chat is not answering");
   }
 
@@ -413,7 +488,7 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     const chat = readChat(db, chatId, false);
     if (chat === null) return notFound;
     if (closed) return busy("the server is shutting down");
-    if (running.has(chatId)) return busy("the chat is still answering");
+    if (isAnswering(chatId)) return busy("the chat is still answering");
     const proposal = newestProposal(chat.turns);
     if (proposal === null) return busy("the Lead has not made a proposal yet");
     if (proposal.planId !== null && getPlan(db, proposal.planId)?.status !== "failed") {
@@ -423,26 +498,72 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     return result.ok ? result : { ...busy(result.error), pausedUntil: result.pausedUntil };
   }
 
-  const list = () =>
-    listLeadChatIds(db, LIST_LIMIT).flatMap((id): LeadChatSummary[] => {
-      const chat = readChat(db, id, false);
+  // Still being planned, or a builder has a step. Nobody should lose sight of that.
+  const isAtWork = (chatId: string) =>
+    planIdsOf(db, chatId).some(
+      (planId) =>
+        getPlan(db, planId)?.status === "planning" ||
+        listPlanTasks(db, planId).some(({ status }) => status === "claimed" || status === "working"),
+    );
+
+  function change(chatId: string, changes: ChatChange): ChatResult {
+    if (readChat(db, chatId, false) === null) return notFound;
+    if (changes.archived === true) {
+      if (isAnswering(chatId)) return busy("the chat is still answering");
+      if (isAtWork(chatId)) return busy(AT_WORK);
+    }
+    saveChatChange(db, leadChatTaskId(chatId), chatId, changes);
+    return { ok: true, chatId };
+  }
+
+  function list(): LeadChatSummary[] {
+    const marksOfTask = readChatMarks(db);
+    const marksOf = (id: string) => marksOfTask(leadChatTaskId(id));
+    const all = listLeadChatIds(db, Number.MAX_SAFE_INTEGER);
+    return listedChats(all, marksOf, LIST_LIMIT).flatMap((id): LeadChatSummary[] => {
+      const chat = readChat(db, id, isAnswering(id));
       const first = chat?.turns[0];
       if (!chat || !first) return [];
-      const title = first.text.slice(0, TITLE_CHARS);
+      const { title, pinned, archived } = marksOf(id);
       return [
         {
-          ...{ id, title, template: chat.template, createdAt: first.askedAt, planIds: planIdsOf(db, id) },
+          ...{ id, title: title ?? first.text.slice(0, TITLE_CHARS), template: chat.template },
+          ...{ createdAt: first.askedAt, planIds: planIdsOf(db, id) },
           project: chat.project?.name ?? basename(folderOf(id, null) ?? ""),
+          ...{ state: chat.state, turns: chat.turns.length, pinned, archived },
         },
       ];
     });
+  }
+
+  function folder(chatId: string): ChatFolder {
+    const chat = readChat(db, chatId, false);
+    if (chat === null) return notFound;
+    const dir = folderOf(chatId, chat.project);
+    return dir === null ? busy(PROJECT_GONE) : { ok: true, dir };
+  }
 
   async function stopRunning(): Promise<void> {
     closed = true;
+    waiting.close();
+    for (const timer of repeating.values()) clearTimeout(timer);
+    repeating.clear();
     const runs = [...running.values()];
-    for (const run of runs) run.stop("the app was closed");
+    for (const run of runs) run.stop(APP_CLOSED);
     // runAgent always settles, at the latest a grace time after the stop.
     await Promise.all(runs.map((run) => run.done));
+  }
+
+  function resume(): number {
+    const questions = lastQuestions(db, "lead-chat");
+    // Answered, but the app closed before it asked for the plan.
+    for (const { chatId, isAnswered } of questions) {
+      const chat = isAnswered ? readChat(db, chatId, false) : null;
+      const proposal = chat?.turns.at(-1)?.answer?.proposal;
+      if (!chat || proposal?.planProblem !== NOT_ASKED) continue;
+      askForPlan(chatId, proposal.goal, chat);
+    }
+    return waiting.add(questions);
   }
 
   return {
@@ -450,8 +571,11 @@ export function createLeadChatRunner(db: Database, config: LeadChatConfig): Lead
     send,
     stop,
     requestPlan,
-    get: (chatId) => readChat(db, chatId, running.has(chatId)),
+    change,
+    resume,
+    get: (chatId) => readChat(db, chatId, isAnswering(chatId)),
     list,
+    folder,
     running: () => (running.size === 0 ? [] : [running.size === 1 ? "1 chat" : `${running.size} chats`]),
     stopRunning,
   };

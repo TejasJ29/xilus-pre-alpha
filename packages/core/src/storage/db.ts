@@ -17,6 +17,8 @@ export function openDatabase(path: string): Database {
   if (path !== ":memory:") {
     // WAL lets the dashboard read while an agent's events are being written.
     db.exec("PRAGMA journal_mode = WAL;");
+    // Every commit reaches the disk before it counts, so a power cut loses nothing that was saved.
+    db.exec("PRAGMA synchronous = FULL;");
   }
   try {
     applyMigrations(db);

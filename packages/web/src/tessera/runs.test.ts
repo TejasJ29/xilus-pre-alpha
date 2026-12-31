@@ -4,6 +4,8 @@ import {
   agentOf,
   lookOfFinal,
   lookOfTask,
+  whyThisAgent,
+  noteOf,
   place,
   runFromPlan,
   shortTitle,
@@ -12,6 +14,7 @@ import {
   type FinalView,
   type LiveTask,
   type Plan,
+  PICKING_UP,
 } from "./runs.ts";
 import type { UndoView } from "./undo.ts";
 
@@ -99,6 +102,7 @@ describe("a task's card", () => {
     expect(ops(paused("try_again"))).toEqual(["retry", "give", "cancel"]);
     expect(ops(paused("by_itself"))).toEqual(["give", "cancel"]);
     expect(ops(paused("on_continue"))).toEqual(["give", "cancel"]);
+    expect(paused("by_itself").isPaused).toBe(true);
   });
 
   test("a pause because of the allowance is no failure", () => {
@@ -238,9 +242,9 @@ describe("the last card: the whole plan", () => {
     ["needs_check", "Waiting for approval", ["check-plan", "drop-plan"]],
     ["checking", "Checking", ["stop-check-plan"]],
     ["reviewing", "Reviewing", ["stop-check-plan"]],
-    ["waiting_for_ok", "Waiting for approval", ["open-final"]],
+    ["waiting_for_ok", "Waiting for approval", ["open-final", "open-pr"]],
     ["failed", "Blocked", ["check-plan", "open-final", "drop-plan"]],
-    ["merged", "Done", ["open-final"]],
+    ["merged", "Done", ["open-final", "open-pr"]],
     ["undone", "Cancelled", []],
     ["dropped", "Cancelled", []],
   ])("%s: %s", (state, shown, actions) => {
@@ -420,5 +424,64 @@ describe("the card of a merged plan", () => {
       }),
     );
     expect(summaryState(run)).toBe("Done");
+  });
+});
+
+describe("a step that was cut off by closing the app", () => {
+  const step = (cutOff: LiveTask["cutOff"]) =>
+    lookOfTask(live({ status: "blocked", blockedReason: "the app was closed", cutOff }));
+
+  test("is not the user's business while it goes on by itself", () => {
+    const look = step({ goesOn: "by_itself", why: null });
+    expect(look).toMatchObject({ state: "Waiting", statusLine: PICKING_UP });
+  });
+
+  test("says why it waits and offers one button", () => {
+    const held = step({ goesOn: "on_go_on", why: "it was cut off three times" });
+    expect(held.state).toBe("Blocked");
+    expect(held.statusLine).toContain("It was cut off three times. The files written so far are kept.");
+    expect(held.actions.filter((a) => a.main).map((a) => a.op)).toEqual(["go-on-task"]);
+    const anew = step({ goesOn: "try_again", why: "something may still be running in its folder" });
+    expect(anew.actions.filter((a) => a.main).map((a) => a.op)).toEqual(["retry"]);
+  });
+});
+
+describe("why a step has its agent", () => {
+  test("says the size and its reason, quietly", () => {
+    expect(whyThisAgent(live({ size: { size: "small", reason: "one word" } }))).toBe(
+      "A small step: one word.",
+    );
+    expect(whyThisAgent(live())).toBe("");
+  });
+
+  test("says when the app handed it over, and from whom", () => {
+    const change = { from: "claude-haiku", to: "claude-sonnet", at: "", hasBegun: true };
+    const why = "Handed over, because it did not pass after its fix rounds.";
+    expect(whyThisAgent(live({ agentChange: { ...change, why } }))).toBe(
+      `${why} Claude Haiku had it before.`,
+    );
+    expect(whyThisAgent(live({ chosenByUser: true }))).toBe("You chose this agent.");
+  });
+});
+
+describe("a step the app is repairing", () => {
+  const why = "the builder did not finish cleanly";
+  const stuck = (change: Partial<LiveTask>) => live({ status: "blocked", blockedReason: why, ...change });
+
+  test("is not stuck: it is tried again, with the reason in small letters", () => {
+    const task = stuck({ repairing: why });
+    expect(lookOfTask(task)).toMatchObject({ state: "Trying again", blockedReason: null });
+    expect(noteOf(task)).toBe("The builder did not finish cleanly.");
+  });
+
+  test("keeps a short note afterwards", () => {
+    expect(noteOf(live({ triedAgain: "agent-failed" }))).toContain("Tried again by itself");
+  });
+
+  test("when the user must act, says what is needed, and offers no Fix it that cannot help", () => {
+    const needs = { text: "Fix package.json in your project, then press Try again.", newTry: false };
+    const look = lookOfTask(stuck({ needs, submittedCommit: null }));
+    expect(look.statusLine).toBe(needs.text);
+    expect(look.actions.map((a) => a.op)).toEqual(["retry", "cancel"]);
   });
 });

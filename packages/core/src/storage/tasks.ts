@@ -1,6 +1,7 @@
 // The task queue. Every change to a task also writes an event, in the same
 // transaction, so the log and the tasks can never disagree.
 import { randomUUID } from "node:crypto";
+import { isSize, type Size } from "../agents/size-table.ts";
 import { removeHidden } from "../hidden-chars.ts";
 import { inTransaction, type Database } from "./db.ts";
 import { latestTaskEvent, listEvents, saveEvent, type EventType, type StoredEvent } from "./events.ts";
@@ -35,6 +36,8 @@ export type NewTask = {
   role?: string | null;
   assignedAgent?: string | null;
   assignmentReason?: string | null;
+  size?: Size | undefined; // how heavy the step is, and why; kept in the task_created event
+  sizeReason?: string | undefined;
 };
 
 function isNonEmptyString(value: unknown): value is string {
@@ -101,8 +104,17 @@ export function insertTask(
     from.planId ?? null,
     input.role ?? null,
   );
-  saveEvent(db, { type: "task_created", agentId, taskId: id, payload: { goal: input.goal.trim() } });
+  const sized = input.size === undefined ? {} : { size: input.size, sizeReason: input.sizeReason };
+  const payload = { goal: input.goal.trim(), ...sized };
+  saveEvent(db, { type: "task_created", agentId, taskId: id, payload });
   return getTaskOrThrow(db, id);
+}
+
+// Null for a step without a judged size, such as one from a plan made before there were sizes.
+export function taskSize(db: Database, id: string): { size: Size; reason: string | null } | null {
+  const { size, sizeReason } = latestTaskEvent(db, id, "task_created")?.payload ?? {};
+  if (!isSize(size)) return null;
+  return { size, reason: typeof sizeReason === "string" ? sizeReason : null };
 }
 
 export function getTask(db: Database, id: string): Task | null {
@@ -127,8 +139,8 @@ export function listLockingTasks(db: Database, projectDir: string, planId: strin
        WHERE plans.project_dir = ?
          AND (tasks.status IN ('claimed', 'working', 'review')
               OR (tasks.status = 'blocked'
-                  AND (SELECT json_extract(payload, '$.paused.until') FROM events
-                       WHERE events.task_id = tasks.id AND events.type = 'task_blocked'
+                  AND (SELECT COALESCE(json_extract(payload, '$.paused.until'), json_extract(payload, '$.cutOff'))
+                       FROM events WHERE events.task_id = tasks.id AND events.type = 'task_blocked'
                        ORDER BY events.id DESC LIMIT 1) IS NOT NULL)
               OR (tasks.status = 'done' AND tasks.plan_id IS NOT ?
                   AND NOT EXISTS (SELECT 1 FROM events WHERE events.task_id = 'plan:' || tasks.plan_id
@@ -167,12 +179,14 @@ export function recordTaskStarted(db: Database, id: string, details: Record<stri
 
 // At startup nobody is following a task left 'claimed' or 'working': the server that ran it is
 // gone. (After a hard crash its builder may live on for a while, but its work is never committed.)
-// Each one is blocked for the user to decide. Returns the ids it changed.
+// Each one is blocked. Returns the ids it changed. `cutOff`: what to save with one whose folder is safe to
+// use again, so that it is picked up (resume.ts).
 // `whichEnded` gives the ids of those whose builder is gone for certain. Asked once, because looking takes time.
 export function blockTasksLeftRunning(
   db: Database,
   reason: string,
   whichEnded: (tasks: Task[]) => Set<string> = () => new Set(),
+  cutOff: (task: Task) => Record<string, unknown> = () => ({}),
 ): string[] {
   const tasks = db
     .prepare("SELECT * FROM tasks WHERE status IN ('claimed', 'working') ORDER BY rowid")
@@ -180,7 +194,7 @@ export function blockTasksLeftRunning(
     .map(rowToTask);
   const ended = whichEnded(tasks);
   for (const task of tasks) {
-    const details = ended.has(task.id) ? {} : { mayStillRun: true };
+    const details = ended.has(task.id) ? cutOff(task) : { mayStillRun: true };
     changeTaskStatus(db, task.id, "blocked", { reason, details });
   }
   return tasks.map(({ id }) => id);
@@ -535,12 +549,33 @@ export function handInUnchanged(db: Database, id: string, details: Record<string
   return true;
 }
 
+// The checks of a task begin, or are ended because the app is closing and nothing of them is left.
+export function recordCheckRun(db: Database, id: string, state: "running" | "closed"): void {
+  saveEvent(db, { type: "check_run", taskId: id, payload: { state } });
+}
+
+// True if the app ended the last checks of this work itself, so nothing of them is left behind.
+export function closedCleanly(db: Database, id: string): boolean {
+  const run = latestTaskEvent(db, id, "check_run");
+  const submitted = latestTaskEvent(db, id, "task_submitted");
+  return run !== null && run.payload.state === "closed" && run.id > (submitted?.id ?? 0);
+}
+
+export const listBlockedTaskIds = (db: Database): string[] =>
+  db
+    .prepare("SELECT id FROM tasks WHERE status = 'blocked' ORDER BY rowid")
+    .all()
+    .map((row) => String(row.id));
+
+export const listReviewTasks = (db: Database): Task[] =>
+  db.prepare("SELECT * FROM tasks WHERE status = 'review' ORDER BY rowid").all().map(rowToTask);
+
 // Saved when the server starts, for work in review that has not passed: its checks may have been cut
 // off, and then nobody knows if something they started lives on in the task's folder.
 export function markInterruptedChecks(db: Database): void {
   const rows = db.prepare("SELECT id FROM tasks WHERE status = 'review' ORDER BY rowid").all();
   for (const id of rows.map((row) => String(row.id))) {
-    if (checksPassed(db, id) || wasInterrupted(db, id)) continue;
+    if (checksPassed(db, id) || wasInterrupted(db, id) || closedCleanly(db, id)) continue;
     saveEvent(db, { type: "error", taskId: id, payload: { kind: INTERRUPTED } });
   }
 }

@@ -73,6 +73,9 @@ ${team}${autoAgents ? AUTO_AGENTS : ""}
 - Ask 1 to 3 short questions at a time, and only what really changes the result. Never ask what the project or the
   chat already tells you. If the user leaves something to you, choose something sensible and say what you chose.
 - "choices" are short answers the user can click instead of typing. Give them when a question has likely answers.
+- An at sign with a path behind it in the user's message (\\u0040src/page.html, or \\u0040"my notes.txt" with a space)
+  means that file or folder of the project: look at it before you answer. If it is not there, say so: it may not be
+  in a commit yet, and the user can attach it to a message instead. In a goal or a note write only the path.
 - When the user first asks for something new, ask before you propose: at least one round of questions, always about
   the look (style, colours) and about what it must be able to do. Skip this only if the user says to just choose.
 - As soon as you know enough, give a "proposal". The app then makes a detailed plan from it and shows it with a

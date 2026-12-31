@@ -15,6 +15,9 @@ const TITLES = {
   checks: "Fix what the last checks found",
   change: "Change the finished work",
 };
+const KEEP_THE_REST =
+  "The finished work of this plan is already in the project. Correct it and keep everything else as it is.";
+const USER_ASKS = "What the user asks for:\n";
 const ONLY_A_REPORT = "(a report that only describes problems):";
 const FOUND = {
   reviewer: `What the reviewer found ${ONLY_A_REPORT}`,
@@ -29,11 +32,8 @@ function mainWorker(done: Task[]): Task {
 
 // `done`: the plan's finished tasks, at least one. Only their files may be changed.
 export function fixTask(done: Task[], { note, findings }: FixWish): NewTask {
-  const parts = [
-    findings === null ? TITLES.change : TITLES[findings.from],
-    "The finished work of this plan is already in the project. Correct it and keep everything else as it is.",
-  ];
-  if (note !== "") parts.push(`What the user asks for:\n${note}`);
+  const parts = [findings === null ? TITLES.change : TITLES[findings.from], KEEP_THE_REST];
+  if (note !== "") parts.push(`${USER_ASKS}${note}`);
   if (findings !== null) {
     const { from, text } = findings;
     // The end of a check's output says what failed; a review begins with what matters most.
@@ -60,4 +60,13 @@ export function goalForCommit(goal: string): string {
   if (![TITLES.checks, TITLES.reviewer].some((title) => goal.startsWith(`${title}\n`))) return goal;
   const reports = [FOUND.checks, FOUND.reviewer].map((heading) => goal.indexOf(`\n\n${heading}\n`));
   return goal.slice(0, Math.min(goal.length, ...reports.filter((at) => at !== -1)));
+}
+
+// The user's own words in the goal of such a task, null if there were none. Undefined: it is another task.
+export function noteOfFix(goal: string): string | null | undefined {
+  if (!Object.values(TITLES).some((title) => goal.startsWith(`${title}\n\n${KEEP_THE_REST}`)))
+    return undefined;
+  const own = goalForCommit(goal);
+  const start = own.indexOf(`\n\n${USER_ASKS}`);
+  return start === -1 ? null : own.slice(start + USER_ASKS.length + 2);
 }

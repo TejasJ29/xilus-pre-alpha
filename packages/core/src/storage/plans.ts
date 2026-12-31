@@ -133,6 +133,9 @@ export function closeProposedPlan(
   return Number(result.changes) === 1;
 }
 
+export const listPlanningPlans = (db: Database): Plan[] =>
+  db.prepare("SELECT * FROM plans WHERE status = 'planning' ORDER BY rowid").all().map(rowToPlan);
+
 // At startup no lead agent can still be running, so any plan left in 'planning' (the server
 // stopped or crashed mid-run) will never finish: mark it failed. Returns the ids it changed.
 export function failStalePlans(db: Database, reason: string): string[] {

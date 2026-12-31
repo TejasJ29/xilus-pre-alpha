@@ -2,9 +2,12 @@
 // Registered on the same app, so the host, origin and token checks in server.ts already apply.
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import { KEY_IN_TEXT } from "../../core/src/chat/chat-marks.ts";
 import { MAX_CHAT_TEXT, type ChatResult, type ChatRunner } from "../../core/src/chat/chat-runner.ts";
+import { holdsKey } from "../../core/src/runner/redact.ts";
 import type { Attachments } from "../../core/src/storage/attachments.ts";
 import { FILE_GONE, filesField, findFiles } from "./attachment-routes.ts";
+import { changeBody } from "./lead-chat-routes.ts";
 import { PLAN_ID as UUID } from "./plan-routes.ts";
 
 // The largest valid text is 48 KiB if the client writes every character as a \uXXXX escape.
@@ -22,7 +25,7 @@ const textBody = z.strictObject({
 // There is nothing to choose when stopping: no body at all, or {}.
 const emptyBody = z.strictObject({}).nullish();
 
-export type ChatActions = Pick<ChatRunner, "start" | "send" | "stop" | "get" | "list">;
+export type ChatActions = Pick<ChatRunner, "start" | "send" | "stop" | "change" | "get" | "list">;
 
 function isJson(contentType: string | undefined): boolean {
   return contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
@@ -66,6 +69,18 @@ export function registerChatRoutes(
     if (!UUID.test(id)) return fail(reply, 404);
     if (!emptyBody.safeParse(request.body).success) return fail(reply, 400);
     return answer(reply, chat.stop(id));
+  });
+
+  app.put("/api/chats/:id", { bodyLimit: 2048 }, async (request, reply) => {
+    if (!isJson(request.headers["content-type"])) return fail(reply, 415);
+    const { id } = request.params as { id: string };
+    if (!UUID.test(id)) return fail(reply, 404);
+    const body = changeBody.safeParse(request.body);
+    if (!body.success) return fail(reply, 400);
+    if (holdsKey(body.data.title ?? "")) return reply.code(400).send({ error: KEY_IN_TEXT });
+    const result = chat.change(id, body.data);
+    if (result.ok) return reply.send({ chatId: id });
+    return answer(reply, result);
   });
 
   app.get("/api/chats", async () => chat.list());

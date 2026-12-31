@@ -4,6 +4,12 @@ import type { BuilderMark, ProgramMark } from "../old-program.ts";
 import type { Database } from "./db.ts";
 import { payloadOrEmpty, saveEvent } from "./events.ts";
 
+// Saved just before a builder is started. If the app dies before the new one is noted, the one of an
+// earlier run must not be taken for it.
+export function saveBuilderStarting(db: Database, taskId: string): void {
+  saveEvent(db, { type: "builder_starting", taskId, payload: {} });
+}
+
 export function saveBuilderProcess(db: Database, taskId: string, mark: BuilderMark): void {
   saveEvent(db, { type: "builder_process", taskId, payload: mark });
 }
@@ -12,7 +18,7 @@ export function saveBuilderProcess(db: Database, taskId: string, mark: BuilderMa
 export function builderProcess(db: Database, taskId: string): BuilderMark | null {
   const row = db
     .prepare(
-      `SELECT type, payload FROM events WHERE task_id = ? AND type IN ('task_started', 'builder_process')
+      `SELECT type, payload FROM events WHERE task_id = ? AND type IN ('task_started', 'builder_starting', 'builder_process')
        ORDER BY id DESC LIMIT 1`,
     )
     .get(taskId);

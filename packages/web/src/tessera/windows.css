@@ -1,0 +1,687 @@
+/* What stands inside the windows: plan, review, giving a step away, undo, connectors. The frame itself and the
+   smaller parts (setting, note, pick, answers) are in parts.css. The rules are in DESIGN.md. */
+
+/* ---- The frame */
+.window-slim {
+  max-width: 500px;
+}
+.window-wide {
+  max-width: 700px;
+}
+/* Code that is being looked at gets more room, and its files a place beside it. */
+.window-wide:has(details[open] .diffs, .window-body > .diffs) {
+  max-width: 1040px;
+}
+.window-head > h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.window-back {
+  margin-left: -10px;
+  > svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+.window-body > :first-child {
+  margin-top: 4px;
+}
+/* The edges for a new size: a hint, not a bar. */
+.window > .tessera-handle {
+  opacity: 0.4;
+  &[data-drag$=":sw"] {
+    opacity: 0;
+  }
+}
+/* The corner for a new size is only there when it is pointed at. */
+.window > .tessera-handle.tessera-grip {
+  min-width: 22px;
+  min-height: 22px;
+  opacity: 0;
+  mask: linear-gradient(
+    135deg,
+    transparent 48%,
+    #000 48% 54%,
+    transparent 54% 62%,
+    #000 62% 68%,
+    transparent 68%
+  );
+  &:hover,
+  &:active {
+    opacity: 1;
+  }
+}
+.foot-note {
+  flex: 1 1 230px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-soft);
+}
+.foot-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+.foot-problem {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---- Text */
+.part-title {
+  margin: 24px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-bright);
+  &.is-large {
+    font-size: 14px;
+  }
+}
+.say {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--color-body);
+  .part-title + & {
+    margin-top: 0;
+  }
+  &.is-soft {
+    color: var(--color-soft);
+  }
+}
+.small-print {
+  margin-top: 10px;
+  max-width: 68ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-faint);
+}
+.is-list > li + li {
+  margin-top: 5px;
+}
+/* What a step has to do, below its name. All of it stands in the plan. */
+.window-rest {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--color-soft);
+}
+.note-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+  font-weight: 500;
+  color: var(--color-amber);
+  > svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+}
+.note-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  > p {
+    flex: 1 1 230px;
+    min-width: 0;
+  }
+}
+.files {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  color: var(--color-soft);
+  .note > & {
+    margin-top: 6px;
+    color: inherit;
+  }
+}
+.facts {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 5px 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  dt {
+    color: var(--color-faint);
+  }
+  dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-soft);
+  }
+}
+
+/* ---- Lists: one thin line between two things, no frames. */
+.rows > * + * {
+  border-top: 1px solid var(--color-line);
+}
+.picks {
+  display: grid;
+  gap: 2px;
+  margin-inline: -12px;
+}
+.picks-two {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+}
+.pick-name {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--color-bright);
+}
+.pick-text {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-soft);
+}
+button.pick {
+  text-align: left;
+  &[aria-checked="true"] {
+    background: color-mix(in srgb, var(--color-iris) 12%, transparent);
+  }
+  &:disabled {
+    cursor: default;
+  }
+}
+/* Of many ticks each says enough by itself. Only the one choice of a list gets a ground. */
+.pick:is(:has([type="checkbox"]:checked), [role="checkbox"][aria-checked="true"]):not(:hover) {
+  background: none;
+}
+/* One look for all that is ticked: boxes, and buttons that stand for one. */
+.window input:is([type="checkbox"], [type="radio"]),
+.mark {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  appearance: none;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--color-ghost);
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 4px 3.5px;
+    background: var(--color-on-iris);
+    clip-path: polygon(11% 47%, 0 60%, 39% 100%, 100% 18%, 88% 6%, 38% 74%);
+    opacity: 0;
+  }
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+.window input[type="radio"],
+.mark-round {
+  border-radius: 50%;
+  &::after {
+    inset: 5px;
+    border-radius: 50%;
+    clip-path: none;
+  }
+}
+.window input:is([type="checkbox"], [type="radio"]):checked,
+[aria-checked="true"] > .mark {
+  background: var(--color-iris-fill);
+  box-shadow: none;
+  &::after {
+    opacity: 1;
+  }
+}
+.pick:hover > :is(.mark, input):not(:checked, :disabled) {
+  box-shadow: inset 0 0 0 1.5px var(--color-faint);
+}
+.pick:hover[aria-checked="true"] > .mark {
+  box-shadow: none;
+}
+.pick > :is(.mark, input) {
+  margin-top: 1px;
+}
+.switch:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* A part that can be opened (fold in panel-parts.js), and a button that looks the same. */
+.window .fold-head {
+  width: auto;
+  margin-inline: -12px -8px;
+  > svg {
+    transition: rotate 200ms var(--ease-out);
+  }
+  &[aria-expanded="true"] > svg {
+    rotate: 90deg;
+  }
+}
+.fold-more {
+  color: var(--color-faint);
+}
+.tessera-fold {
+  margin-top: 14px;
+}
+.tessera-fold-body {
+  padding: 4px 0 6px;
+  > .part-title:first-child {
+    margin-top: 10px;
+  }
+}
+
+/* ---- What is typed */
+.field-area {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 11px;
+  resize: vertical;
+  font-size: 13px;
+  line-height: 1.5;
+  &::placeholder {
+    color: var(--color-faint);
+  }
+  &[aria-invalid="true"] {
+    box-shadow: inset 0 0 0 1px var(--color-rose);
+  }
+  &:focus {
+    box-shadow:
+      inset 0 0 0 1px var(--color-iris),
+      0 0 0 3px color-mix(in srgb, var(--color-iris) 18%, transparent);
+  }
+  &.is-code {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+}
+.ask-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  > .btn {
+    min-height: 34px;
+  }
+}
+
+/* ---- The steps of a plan: to read, to change, and before the last OK */
+.plan-part {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  padding: 16px 0 12px;
+  > .step-number {
+    line-height: 20px;
+  }
+  .facts {
+    margin-top: 10px;
+  }
+  .tessera-fold {
+    margin-top: 6px;
+  }
+}
+.plan-goal {
+  margin: 4px 0 8px;
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.note ~ .plan-goal {
+  margin-top: 18px;
+}
+.plan-name {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  color: var(--color-bright);
+}
+.plan-part .say {
+  margin-top: 2px;
+}
+.line-step {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 0;
+  > .step-number {
+    width: 18px;
+    flex-shrink: 0;
+    align-self: flex-start;
+    line-height: 19px;
+  }
+  > .is-wide {
+    flex: 1;
+    min-width: 0;
+  }
+  .plan-name {
+    font-size: 13px;
+    line-height: 19px;
+  }
+}
+.line-about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-faint);
+}
+.is-removed {
+  .plan-name {
+    font-weight: 400;
+    text-decoration: line-through;
+    color: var(--color-faint);
+  }
+}
+.edit-fields {
+  display: grid;
+  gap: 20px;
+  padding: 8px 0 22px 22px;
+}
+.edit-fields :is(label.field-name, legend) {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-bright);
+}
+.field-hint {
+  margin: 1px 0 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-faint);
+}
+.field-problem {
+  margin-top: 6px;
+  line-height: 1.5;
+  color: var(--color-rose);
+}
+
+/* ---- What agents wrote to each other */
+.message {
+  padding: 13px 0;
+}
+.message-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--color-faint);
+  > :first-child {
+    font-weight: 500;
+    color: var(--color-iris-text);
+  }
+}
+.message .say {
+  margin-top: 4px;
+  white-space: pre-wrap;
+}
+
+/* ---- The AIs */
+.crew-row {
+  padding: 13px 0;
+}
+.setting-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  > .is-wide {
+    flex: 1;
+    min-width: 0;
+  }
+  > select {
+    width: 250px;
+    flex-shrink: 0;
+    text-overflow: ellipsis;
+  }
+}
+.setting-text {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--color-faint);
+}
+.company {
+  padding: 16px 0;
+  h3 {
+    font-weight: 500;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    color: var(--color-bright);
+  }
+  .picks {
+    margin-top: 4px;
+  }
+  .switches {
+    margin-top: 8px;
+  }
+}
+/* Where a model is chosen, its company is only the label above it. */
+.company-label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--color-soft);
+}
+.setting-text + .companies {
+  margin-top: 8px;
+}
+.companies > .company:first-child {
+  padding-top: 6px;
+}
+.companies > .company:last-child {
+  padding-bottom: 6px;
+}
+.company-maker {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-faint);
+}
+.company-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 16px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-faint);
+  > div {
+    display: flex;
+    gap: 5px;
+  }
+  dd {
+    overflow-wrap: anywhere;
+    color: var(--color-soft);
+  }
+}
+.switches > li {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+/* How a tool is. A tile only if the user has to do something. */
+.state {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-soft);
+  &.is-warn,
+  &.is-bad {
+    &::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      background: currentColor;
+    }
+  }
+  &.is-warn {
+    color: var(--color-amber);
+  }
+  &.is-bad {
+    color: var(--color-rose);
+  }
+}
+/* The question before another company sees something. */
+.ask {
+  margin-top: 12px;
+  padding: 13px 16px 14px;
+  border-radius: 10px;
+  background: var(--wash-ask);
+  line-height: 1.55;
+  .part-title {
+    margin: 0 0 8px;
+    color: var(--color-amber);
+  }
+  select {
+    width: 100%;
+    margin-top: 4px;
+  }
+  .btn {
+    scroll-margin-block: 24px;
+  }
+}
+/* In the menu of the message box there is little room. The heading and the buttons stay, the points scroll:
+   without this the first warning lies above the edge, where nobody can get to it. */
+#model-menu .ask {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(45vh - 24px);
+  margin-top: 4px;
+  padding: 10px;
+  > * {
+    flex-shrink: 0;
+  }
+  /* The fade says that more follows. At the end of the list it lies on the empty space below the last line. */
+  > .ask-points {
+    flex: 1 1 auto;
+    min-height: 60px;
+    padding-bottom: 22px;
+    overflow-y: auto;
+    mask-image: linear-gradient(#000 calc(100% - 26px), transparent);
+  }
+  .btn {
+    max-width: 100%;
+    padding-inline: 10px;
+    white-space: normal;
+  }
+}
+.ask-points {
+  margin-top: 10px;
+  > li {
+    position: relative;
+    padding-left: 15px;
+    overflow-wrap: anywhere;
+  }
+  > li + li {
+    margin-top: 6px;
+  }
+  > li::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 0;
+    width: 5px;
+    height: 5px;
+    background: var(--tile-amber);
+  }
+}
+.guide {
+  margin-top: 10px;
+  padding-left: 18px;
+  list-style: decimal;
+  line-height: 1.55;
+  > li {
+    padding-left: 3px;
+  }
+  > li + li {
+    margin-top: 8px;
+  }
+  > li::marker {
+    font-size: 12px;
+    color: var(--color-faint);
+  }
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 9px;
+  background: var(--color-surface);
+  > code {
+    flex: 1;
+    min-width: 0;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    user-select: all;
+    color: var(--color-body);
+  }
+}
+
+/* ---- The preview of the finished work */
+.preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 9px 10px 9px 16px;
+  h2 {
+    font-weight: 500;
+    color: var(--color-bright);
+  }
+  p {
+    font-size: 12px;
+    color: var(--color-faint);
+  }
+}
+
+@media (max-width: 560px) {
+  .window-head {
+    padding-left: 16px;
+  }
+  .window-body {
+    padding-inline: 16px;
+  }
+  .window-foot {
+    padding-inline: 16px;
+  }
+  .edit-fields {
+    padding-left: 0;
+  }
+  .setting-line:has(> select) {
+    flex-wrap: wrap;
+    > .is-wide {
+      flex-basis: 100%;
+    }
+    > select {
+      width: 100%;
+    }
+  }
+}

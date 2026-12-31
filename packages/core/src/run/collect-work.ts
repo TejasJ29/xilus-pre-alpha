@@ -14,6 +14,7 @@ import {
   type SubmittedWork,
   type Task,
 } from "../storage/tasks.ts";
+import { addedCheck } from "./basic-check.ts";
 import { shortReason } from "./findings.ts";
 import {
   gitVersionProblem,
@@ -49,7 +50,8 @@ export function startPoint(db: Database, planId: string | null, repo: PlanRepo):
     const expected = planCollected(db, planId)?.commit ?? null;
     const moved = movedReason(branch, readBranch(repo, branch), expected);
     if (moved !== null) return { ok: false, reason: moved };
-    return { ok: true, commit: expected ?? project.commit };
+    // With nothing collected yet: on top of the app's own check, if the project needed one (basic-check.ts).
+    return { ok: true, commit: expected ?? addedCheck(db, planId)?.commit ?? project.commit };
   } catch (err) {
     return { ok: false, reason: `the plan's branch could not be read: ${shortReason(err)}` };
   }

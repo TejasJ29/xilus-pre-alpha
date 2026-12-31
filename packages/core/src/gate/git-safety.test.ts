@@ -25,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addDetachedWorktree, addWorktree, discardWorktree, gitAnswer, gitIn } from "../worktree.ts";
 import { uncommittedFiles } from "./changed-files.ts";
 import { switchedOff } from "./git-settings.ts";
-import { endReal, git, GIT_LIMITS_MS, GIT_STOP, gitEnv, GitTimeout, READS_ONLY } from "./git.ts";
+import { endReal, git, GIT_LIMITS_MS, GIT_STOP, gitEnv, GitTimeout, READS_ONLY, readGit } from "./git.ts";
 import { git as byHand } from "./test-helpers.ts";
 import { removeFolder } from "../remove-folder.ts";
 
@@ -404,6 +404,19 @@ describe("filters in folders agents work in", () => {
     addWorktree(repo, join(root, "builder"), "task/builder", { worktreesRoot: root });
     expect(ran()).toBe("");
   });
+});
+
+it("what is read beside the app's other work is exact, and a failure still gives what came before", async () => {
+  const bytes = Buffer.from([0x89, 0xff, 0xfe, 0x00, 0x0d, 0x0a]);
+  writeFileSync(join(repo, "b.bin"), bytes);
+  const id = byHand(repo, "hash-object", "-w", "--no-filters", "b.bin");
+  const read = ["cat-file", "blob", id];
+  expect(await readGit(repo, read)).toEqual({ output: bytes, error: null });
+  const cut = await readGit(repo, read, { maxBytes: 2 });
+  expect(cut.output).toEqual(bytes.subarray(0, 2));
+  expect(cut.error).toMatchObject({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+  expect((await readGit(repo, read, { signal: AbortSignal.abort() })).error?.name).toBe("AbortError");
+  expect((await readGit(repo, ["cat-file", "blob", "0".repeat(40)])).error).toMatchObject({ code: 128 });
 });
 
 describe("a git that hangs", () => {

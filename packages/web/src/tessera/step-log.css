@@ -1,0 +1,58 @@
+/* What the agent of a step did (step-log-view.js): its words are what one reads, its tools are in the background. */
+.step-log {
+  margin-inline: -8px;
+}
+.log-older {
+  padding-bottom: 8px;
+  text-align: center;
+}
+.log-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 10px;
+  padding: 4px 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-faint);
+  overflow-wrap: anywhere;
+  > time {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--color-faint);
+    opacity: 0;
+  }
+  &:hover > time,
+  &.is-mark > time {
+    opacity: 1;
+  }
+  &.is-says {
+    padding-block: 8px;
+    font-size: 14px;
+    line-height: 22px;
+    white-space: pre-line;
+    color: var(--color-body);
+  }
+  &.is-mark {
+    margin-top: 6px;
+    font-weight: 500;
+    color: var(--color-bright);
+    > time {
+      font-weight: 400;
+    }
+  }
+}
+.log-sign {
+  display: flex;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  > svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+.log-names > span {
+  font-size: 12px;
+  color: var(--color-soft);
+}

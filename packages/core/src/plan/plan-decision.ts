@@ -5,6 +5,7 @@
 // plan that has changed. Expected refusals are returned, not thrown.
 import { randomUUID } from "node:crypto";
 import { clean } from "../runner/redact.ts";
+import { CHOSEN_BY_USER } from "../storage/agent-change.ts";
 import { inTransaction, type Database } from "../storage/db.ts";
 import { saveEvent } from "../storage/events.ts";
 import { closeProposedPlan, getPlan, replaceProposedTasks, type Plan } from "../storage/plans.ts";
@@ -54,6 +55,8 @@ function toNewTask(task: PlanTask, dependencies: string[]): NewTask {
     role: task.role,
     assignedAgent: task.assigned_agent,
     assignmentReason: task.assignment_reason,
+    size: task.size,
+    sizeReason: task.size_reason,
   };
 }
 
@@ -111,14 +114,27 @@ export function editPlan(
   const check = checkTasks(tasks, open.plan, agents);
   if (!check.ok) return check;
 
+  const tasksNow = check.tasks.map((task) => asEdited(task, open.plan.tasks));
+
   return inTransaction(db, (): Decision => {
-    if (!replaceProposedTasks(db, id, revision, check.tasks)) return lost(db, id, revision);
+    if (!replaceProposedTasks(db, id, revision, tasksNow)) return lost(db, id, revision);
     saveEvent(db, {
       type: "plan_edited",
       payload: { planId: id, revision: revision + 1, taskCount: check.tasks.length },
     });
     return { ok: true, plan: getPlan(db, id)! };
   });
+}
+
+// The size stays with the step through an edit, and an agent the user changed is marked as theirs: the app
+// never changes that one by itself (run/hand-over.ts).
+function asEdited(task: PlanTask, before: unknown[] | null): PlanTask {
+  const was = (before as PlanTask[] | null)?.find(({ id }) => id === task.id);
+  if (was === undefined) return task;
+  const { size, size_reason } = was;
+  const kept = size === undefined ? {} : { size, ...(size_reason === undefined ? {} : { size_reason }) };
+  const isTheirs = task.assigned_agent !== was.assigned_agent;
+  return { ...task, ...kept, ...(isTheirs ? { assignment_reason: CHOSEN_BY_USER } : {}) };
 }
 
 // Plans proposed before roles existed have tasks without one.

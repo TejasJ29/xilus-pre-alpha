@@ -1,0 +1,344 @@
+/* The office: a painted room (office-draw.js), with the names of the steps as real text above it. */
+.office {
+  container-type: inline-size;
+  position: relative;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+}
+.office-view {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  transition: translate 280ms var(--ease-out); /* aside, for a card */
+  > canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    /* A layer of its own. Else, without a graphics card, the names above it are painted again with each picture. */
+    will-change: transform;
+  }
+  &:not([data-over=""]) {
+    cursor: pointer;
+  }
+}
+.office-tag,
+.office-sign {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.office-tag {
+  display: flex;
+  max-width: 148px;
+  flex-direction: column;
+  align-items: center;
+  padding: 3px 6px 4px;
+  border-radius: 7px;
+  text-align: center;
+  line-height: 1.35;
+  /* As on a map: the letters can be read on a figure as well. */
+  text-shadow:
+    0 0 2px var(--color-surface),
+    0 0 3px var(--color-surface),
+    0 0 4px var(--color-surface),
+    0 0 6px var(--color-surface);
+  transform: translateX(calc(-50% - 6px)); /* a little to the left, because there the desk is higher */
+  transition: background-color 160ms ease;
+  /* The light lets the figure behind it through. */
+  &.is-over,
+  &.is-on {
+    background: color-mix(in srgb, var(--color-bright) 9%, transparent);
+    transition-duration: 0s;
+  }
+}
+.office-name,
+.office-who {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-bright);
+}
+.office-who {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--color-soft);
+}
+b.office-who,
+.office-row b {
+  color: var(--color-iris-text);
+}
+/* In a small room a name has only the place between two figures. Who works there is on its card. */
+.is-tight .office-tag {
+  max-width: calc(94px * var(--room-size));
+  transform: translateX(calc(-50% + 3px));
+  .office-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  span.office-who {
+    display: none;
+  }
+}
+.office-tag,
+.office-row {
+  &.step-needs b {
+    color: var(--color-amber);
+  }
+  &.step-blocked b {
+    color: var(--color-rose);
+  }
+  &.step-waiting,
+  &.step-done {
+    .office-name,
+    b {
+      color: var(--color-faint);
+    }
+  }
+}
+.office-sign {
+  translate: 0 0;
+  margin-left: -40px;
+  width: 80px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--color-soft);
+  pointer-events: none;
+  transform-origin: 50% 0;
+  transform: skewY(26.565deg); /* along the wall */
+}
+/* The one that is pointed at in the picture. */
+[data-over="lead"] > * > .is-lead,
+[data-over="check"] > * > .is-check,
+[data-over="review"] > * > .is-review {
+  color: var(--color-bright);
+}
+/* Over the desks of those who never leave. The mouse goes through to the picture. */
+.office-station {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 10px;
+  pointer-events: none;
+}
+/* What somebody does right now. It hangs above the head, a little to the right: there no other head is. */
+.office-bubble {
+  position: absolute;
+  top: 0;
+  left: -8px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-edge);
+  font-size: 11.5px;
+  line-height: 21px;
+  white-space: nowrap;
+  color: var(--color-body);
+  transform: translateY(calc(-100% - 7px));
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+  &.is-call {
+    color: var(--color-iris-text);
+  }
+  &.is-over {
+    background: var(--color-lift);
+    color: var(--color-bright);
+    transition-duration: 0s;
+  }
+  /* One loose tile between the words and who says them. */
+  &::after {
+    content: "";
+    position: absolute;
+    top: calc(100% + 2px);
+    left: 6px;
+    width: 4px;
+    height: 4px;
+    background: var(--color-edge-lit);
+  }
+}
+.office-words {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  > span {
+    display: flex;
+    max-width: 174px;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+  }
+  > .is-old {
+    position: absolute;
+    inset: 0 auto auto 0;
+  }
+  svg {
+    color: var(--color-iris-text);
+  }
+}
+.office-list {
+  display: none;
+}
+/* The picture stays in sight, and so does a card at the lower edge, while the list is moved. */
+.office.is-narrow {
+  .office-view {
+    flex: none;
+    height: min(74vw, 46vh);
+  }
+  .office-list {
+    display: block;
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 8px 20px;
+  }
+}
+.office-list > .office-row {
+  min-height: 40px;
+  b {
+    overflow: hidden;
+    max-width: 60%;
+    flex-shrink: 0;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    font-weight: 400;
+  }
+}
+.office-more {
+  position: absolute;
+  bottom: 12px;
+  left: 18px;
+  font-size: 12px;
+  color: var(--color-faint);
+}
+.is-narrow .office-more {
+  position: static;
+  padding: 8px 10px;
+}
+.office-empty {
+  position: absolute;
+  bottom: 7%;
+  left: 50%;
+  width: min(380px, calc(100% - 32px));
+  padding: 18px 20px 20px;
+  border-radius: 12px;
+  background: var(--color-raised);
+  box-shadow:
+    inset 0 0 0 1px var(--color-line),
+    var(--shadow-card);
+  text-align: center;
+  translate: -50% 0;
+  h2 {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--color-bright);
+  }
+  p {
+    margin: 4px 0 14px;
+    color: var(--color-soft);
+  }
+}
+
+/* ---- The cards beside the room */
+.office-face > svg {
+  animation: none; /* it stands for somebody here, and does not live */
+}
+.office-row > .office-face {
+  display: flex;
+  width: 14px;
+  justify-content: center;
+}
+.canvas-side .office-line {
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+}
+p.office-line:hover {
+  background: none;
+  color: var(--color-soft);
+}
+.office-about {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-faint);
+}
+.office-line[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-bright) 7.5%, transparent);
+  color: var(--color-bright);
+}
+.office-quiet {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-faint);
+}
+.office-call {
+  padding: 2px 0 8px 23px;
+  .step-actions {
+    margin-top: 8px;
+  }
+}
+.office-talk:not(:empty) {
+  margin-top: 18px;
+}
+.office-asked {
+  width: fit-content;
+  max-width: 90%;
+  margin-left: auto;
+  padding: 6px 11px;
+  border-radius: 12px;
+  background: var(--color-lift);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: var(--color-bright);
+}
+.office-answer {
+  margin-top: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--color-body);
+  &.is-more {
+    margin-top: 6px;
+    color: var(--color-iris-text);
+  }
+}
+.office-label {
+  display: block;
+  margin-top: 20px;
+}
+.office-foot {
+  display: flex;
+  margin-top: 8px;
+  justify-content: space-between;
+  > .btn-quiet {
+    margin-left: -8px;
+  }
+}
+.office-new {
+  margin-top: 14px;
+}
+.office .canvas-side.is-left {
+  right: auto;
+  left: 12px;
+}
+.office-open {
+  margin: 10px 0 0 -8px;
+}
+@container (max-width: 720px) {
+  .office .canvas-side.is-left {
+    right: 0;
+    left: 0;
+  }
+}

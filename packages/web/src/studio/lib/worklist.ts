@@ -6,7 +6,15 @@ import type { Route } from "./route.ts";
 import type { TalkSummary } from "../../tessera/just-chat.ts";
 import { workState, type Mood } from "./work.ts";
 
-export type WorkItem = { key: string; title: string; mood: Mood; text: string; when: string; route: Route };
+export type WorkItem = {
+  key: string;
+  title: string;
+  mood: Mood;
+  text: string;
+  when: string;
+  route: Route;
+  isArchived?: boolean; // the user put it away, in Tessera: only the history still shows it
+};
 
 type Dated = WorkItem & { createdAt: string };
 
@@ -31,6 +39,7 @@ export function workList(
         chat.planIds.length > 0,
       ),
       route: { screen: "chat" as const, id: chat.id },
+      ...(chat.archived ? { isArchived: true } : {}),
     })),
     ...runsWithoutChat(chats, runs).map((run) => ({
       ...{ key: run.id, title: run.title, createdAt: run.plan.createdAt, when: "" },

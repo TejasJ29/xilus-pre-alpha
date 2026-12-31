@@ -275,6 +275,15 @@ describe("something that may still run", { timeout: 90_000 }, () => {
     expect(readdirSync(scratch)).toHaveLength(1);
   });
 
+  test("checks that ran out of time and could not be ended: the log says so", async () => {
+    const { db, run } = gateFor();
+    await failOneKill();
+    const result = await run("hang", "pass", { timeoutMs: 1000 });
+    expect(result).toMatchObject({ passed: false, timedOut: true, mayStillRun: true });
+    const saved = listEvents(db, {}).find(({ type }) => type === "gate_result");
+    expect(saved?.payload).toMatchObject({ timedOut: true, mayStillRun: true });
+  });
+
   test("what an install left behind is still known after checks that went well", async () => {
     const { scratch, run } = gateFor();
     await failOneKill();

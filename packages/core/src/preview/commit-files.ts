@@ -1,11 +1,9 @@
 // The files of one commit that a preview may show, read straight from git. Nothing is checked out and
 // nothing of the project is run, so files that are in no commit (such as .env) can never show up, and
 // neither can a later change.
-import { execFile } from "node:child_process";
 import { isAbsolute } from "node:path";
-import { DEFAULT_EMPTY_HOOKS_DIR, emptyHooksDir, gitEnv } from "../gate/git.ts";
-import { resolveExecutable } from "../exec-path.ts";
-import { isSecretName } from "../runner/redact.ts";
+import { readGit } from "../gate/git.ts";
+import { namesSecret } from "../secret-files.ts";
 import { gitIn, isUncPath } from "../worktree.ts";
 
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -48,8 +46,6 @@ const DATA_TYPES = new Map([
   ["xml", `application/xml${UTF8}`],
   ["md", `text/plain${UTF8}`],
 ]);
-// Written with any separator between the words: service-account.json, client_secret_1.json.
-const SECRET_DATA = /secret|credential|password|passwd|private[-_. ]?key|service[-_. ]?account/i;
 
 export type CommitFile = { oid: string; size: number; contentType: string };
 // A Map, not an object, so "__proto__" is just a missing name. The names are exactly git's own.
@@ -69,8 +65,7 @@ function contentTypeOf(path: string): string | null {
   if (dot <= 0) return null;
   const code = CODE_TYPES.get(extension);
   if (code !== undefined) return code;
-  const stem = name.slice(0, dot);
-  return SECRET_DATA.test(stem) || isSecretName(stem) ? null : (DATA_TYPES.get(extension) ?? null);
+  return namesSecret(name.slice(0, dot)) ? null : (DATA_TYPES.get(extension) ?? null);
 }
 
 // Throws if git cannot read the commit.
@@ -94,31 +89,18 @@ export function listCommit(projectDir: string, commit: string, hooksDir?: string
   return { files, names };
 }
 
-// The exact bytes of one file. Not through gate/git.ts, which gives text and would spoil a picture, and
-// holds up the whole app while git runs. The same protections apply: no shell, git's own environment,
-// no hooks. `cat-file blob` gives what git stores and never starts a filter.
-export function readFileOf(
+// The exact bytes of one file. `cat-file blob` gives what git stores and never starts a filter.
+export async function readFileOf(
   projectDir: string,
   { oid, size }: CommitFile,
-  { hooksDir = DEFAULT_EMPTY_HOOKS_DIR, signal }: { hooksDir?: string; signal?: AbortSignal } = {},
+  { hooksDir, signal }: { hooksDir?: string; signal?: AbortSignal } = {},
 ): Promise<Buffer> {
-  if (size > MAX_FILE_BYTES) return Promise.reject(new Error("the file is too large to show"));
-  const settings = [`core.hooksPath=${emptyHooksDir(hooksDir)}`, "core.fsmonitor=false"];
-  const args = [...settings.flatMap((s) => ["-c", s]), "-C", projectDir, "cat-file", "blob", oid];
+  if (size > MAX_FILE_BYTES) throw new Error("the file is too large to show");
   const timeUp = AbortSignal.timeout(READ_LIMIT_MS);
-  return new Promise((resolve, reject) => {
-    execFile(
-      resolveExecutable("git"),
-      args,
-      {
-        encoding: "buffer",
-        shell: false,
-        windowsHide: true,
-        env: { ...gitEnv(), GIT_ALLOW_PROTOCOL: "none" },
-        maxBuffer: MAX_FILE_BYTES,
-        signal: signal ? AbortSignal.any([signal, timeUp]) : timeUp,
-      },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
-    );
+  const { output, error } = await readGit(projectDir, ["cat-file", "blob", oid], {
+    ...{ hooksDir, maxBytes: MAX_FILE_BYTES },
+    signal: signal ? AbortSignal.any([signal, timeUp]) : timeUp,
   });
+  if (error !== null) throw error;
+  return output;
 }

@@ -1,6 +1,7 @@
 // Checks that a template is safe to use: every role is complete, and no two roles
 // that can edit are allowed to touch the same files.
-import { filesOverlap, pathProblem } from "../plan/validate-plan.ts";
+import { filesOverlap } from "../plan/files-overlap.ts";
+import { pathProblem } from "../plan/validate-plan.ts";
 import { listSkills, MAX_SKILLS_PER_ROLE } from "./skills.ts";
 import { ROLE_CLIS, ROLE_MODELS, ROLE_PERMISSIONS, type Role, type Template } from "./templates.ts";
 

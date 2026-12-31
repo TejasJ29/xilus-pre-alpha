@@ -18,19 +18,21 @@ import { PLAN_MODELS, type PlanModel } from "../../core/src/plan/run-planning.ts
 import { createPreviews } from "../../core/src/preview/previews.ts";
 import { removeOldFolders } from "../../core/src/run/clean-up.ts";
 import { useThinkers } from "../../core/src/runner/run-reader.ts";
+import { createGithub } from "../../core/src/run/github.ts";
+import { REPAIR_WAITS } from "../../core/src/run/repair.ts";
 import { createProjects } from "../../core/src/run/projects.ts";
 import { blockTasksFromLastRun, createTaskRunner } from "../../core/src/run/task-runner.ts";
 import { lockDataDir, NewerDatabaseError, openDatabase, type Database } from "../../core/src/storage/db.ts";
-import { listPausedTasks } from "../../core/src/storage/pauses.ts";
 import { isUncPath } from "../../core/src/worktree.ts";
 import {
   createLeadRunner,
   createPlanStarter,
   describePlan,
-  failPlansLeftRunning,
+  resumePlans,
   type PlanningConfig,
 } from "./plan-routes.ts";
-import { buildServer } from "./server.ts";
+import { createProjectFiles } from "./project-routes.ts";
+import { buildServer, type PickedUp } from "./server.ts";
 import { answerStarter, settingsExitCode } from "./starter-channel.ts";
 
 const HOST = "127.0.0.1"; // never anything else: the app is for this machine only
@@ -148,9 +150,16 @@ const projects = createProjects(db, {
   appDir: root,
   home: homedir(),
 });
+// Everything that goes to GitHub is a press of the user on the page (github-routes.ts).
+const github = createGithub(db, {
+  currentProject: () => projects.current(),
+  dataDir: join(dataDir, "github"),
+});
 const scratchDir = join(dataDir, "scratch");
 const worktreesRoot = join(dataDir, "worktrees");
-const lead = createLeadRunner(db, { projectDir, model, agents }, undefined, { scratchDir });
+// The app tries again by itself what only failed to run (core/src/run/repair.ts).
+const again = REPAIR_WAITS.waitsMs;
+const lead = createLeadRunner(db, { projectDir, model, agents }, undefined, { scratchDir, again });
 // Without it nobody has to be careful with its allowance.
 const usesClaude = () =>
   crew.uses(claudeAdapter.id).length > 0 ||
@@ -160,9 +169,10 @@ const runner = createTaskRunner(db, {
   worktreesRoot,
   agents,
   checks: { scratchDir, lead: {} }, // the Lead accepts finished tasks in place of the user
+  repair: REPAIR_WAITS,
 });
 const attachments = createAttachments(join(dataDir, "attachments"));
-const chat = createChatRunner(db, { chatsDir: join(dataDir, "chat"), attachments });
+const chat = createChatRunner(db, { chatsDir: join(dataDir, "chat"), attachments, again });
 const planning: PlanningConfig = {
   projectDir,
   currentDir: () => projects.current().dir,
@@ -171,6 +181,9 @@ const planning: PlanningConfig = {
   start: lead.start,
   finalView: runner.final.view,
   pausedView: runner.pausedView,
+  cutOffView: runner.cutOffView,
+  repairing: runner.repairing,
+  resume: lead.resume,
   difference: runner.difference,
   isRetryWaiting: runner.isRetryWaiting,
   crew,
@@ -182,9 +195,12 @@ const leadChat = createLeadChatRunner(db, {
   projects,
   attachments,
   scratchDir,
+  again,
   startPlan,
   describePlan: (planId) => describePlan(db, planning, runner.reviewState, planId),
 });
+// What this start picked up again, for one line on the page.
+let pickedUp: PickedUp | null = null;
 const previews = createPreviews({ appOrigins: [`http://${HOST}:${port}`, `http://localhost:${port}`] });
 const app = buildServer({
   db,
@@ -198,7 +214,9 @@ const app = buildServer({
   attachments,
   previews,
   connections,
-  projects,
+  projects: { ...projects, files: createProjectFiles(projects, leadChat) },
+  github,
+  pickup: () => pickedUp,
 });
 try {
   await app.listen({ host: HOST, port });
@@ -212,13 +230,8 @@ try {
 // Clean up after the last run. Only now that we hold the data folder and the port: a second copy
 // started by mistake stops above, and must not touch what the first copy is still running. Nobody has the token yet,
 // so no request can come before this.
-const stale = failPlansLeftRunning(db);
-if (stale.length > 0)
-  console.log(`Marked ${stale.length} unfinished plan(s) as failed (the server restarted).`);
 const cutOff = blockTasksFromLastRun(db, worktreesRoot);
-if (cutOff.length > 0) console.log(`Blocked ${cutOff.length} unfinished task(s) (the server restarted).`);
-const paused = listPausedTasks(db).length;
-if (paused > 0) console.log(`${paused} paused task(s) wait for Continue.`);
+if (cutOff.length > 0) console.log(`${cutOff.length} task(s) were running when the app stopped.`);
 const collected = runner.finishCollecting();
 if (collected.length > 0) {
   console.log(`Recorded ${collected.length} approved task(s) that were collected just before the last stop.`);
@@ -228,17 +241,17 @@ if (inMain.length > 0) {
   console.log(`Recorded ${inMain.length} plan(s) that went into the main branch just before the last stop.`);
 }
 
-// Stop every agent and check first (the plan is marked failed, tasks being built are blocked, chat
-// answers are saved as failed), then close the server.
+// Stop every agent and check first, then close the server. What was running is saved as cut off and goes on
+// at the next start.
 let shuttingDown = false;
+const running = () => [...lead.running(), ...runner.running(), ...chat.running(), ...leadChat.running()];
 async function shutDown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   // When the window is closed, writing to it fails. That must not end the app before its agents.
   for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
-  const retries = runner.waitingRetries();
-  if (retries > 0) {
-    console.log(`${retries} task(s) still waited for a new try. Press Try again on them after the restart.`);
+  if (running().length > 0 || runner.waitingRetries() > 0) {
+    console.log("What is running now goes on when you start the app again.");
   }
   try {
     await Promise.all([
@@ -249,6 +262,7 @@ async function shutDown(): Promise<void> {
       previews.stopAll(),
       connections.stopRunning(),
       projects.stopRunning(),
+      github.stopRunning(),
     ]);
     await app.close();
     dataLock.release();
@@ -280,8 +294,41 @@ console.log("Open the app with one of these links. Both show the same project an
 console.log(`  Tessera  http://${HOST}:${port}/#token=${token}`);
 console.log(`  Studio   http://${HOST}:${port}/studio.html#token=${token}`);
 
+// Carry on where the app was closed. Only now: the agents were just looked at. One part that fails must not
+// stop the app from starting.
+function carryOn<T>(what: string, work: () => T, otherwise: T): T {
+  try {
+    return work();
+  } catch (err) {
+    console.error(`Could not pick up ${what}: ${err instanceof Error ? err.message : String(err)}`);
+    return otherwise;
+  }
+}
+const nothing = { steps: 0, checks: 0, plans: 0, held: 0 };
+const startPlans = () => resumePlans(db, startPlan.resume);
+const plans = carryOn("the plans", startPlans, { started: 0, isDone: true });
+// A plan that could not start yet, for example because the allowance is low, is tried again.
+if (!plans.isDone) {
+  const timer = setInterval(() => {
+    if (shuttingDown || carryOn("the plans", startPlans, { started: 0, isDone: true }).isDone) {
+      clearInterval(timer);
+    }
+  }, 30_000);
+  timer.unref();
+}
+const work = carryOn("the steps", () => runner.resume(), nothing);
+const answers =
+  carryOn("the chat", () => chat.resume(), 0) + carryOn("the Lead's chat", () => leadChat.resume(), 0);
+pickedUp = { id: randomBytes(8).toString("hex"), ...work, plans: work.plans + plans.started, answers };
+const { steps, checks, held } = pickedUp;
+if (steps + checks + pickedUp.plans + answers > 0) {
+  console.log(
+    `Picked up again: ${steps} step(s), ${checks + work.plans} check(s), ${plans.started} plan(s), ${answers} chat answer(s).`,
+  );
+}
+if (held > 0) console.log(`${held} step(s) were cut off too often; press Go on for them on the page.`);
+
 // Only when the starter of the stable version runs this app (npm run stable).
-const running = () => [...lead.running(), ...runner.running(), ...chat.running(), ...leadChat.running()];
 answerStarter({ running, shutDown: () => void shutDown() }, port);
 
 // Only now, and a little later: it holds up the app, and the starter takes a version that does not answer in

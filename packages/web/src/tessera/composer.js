@@ -5,12 +5,11 @@ import { jobQuestionHtml } from "./connectors-view.js";
 import { escapeHtml } from "./design.js";
 import { MAX_BYTES, MAX_FILES, modelGroups, modelLabel, searchGroups, sizeText } from "./models.ts";
 
-const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]";
-const ROUND = `flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 active:scale-90 ${RING}`;
-const PILL = `inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 ${RING}`;
+const ROUND = `flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] transition-colors duration-150 active:scale-95`;
+const PILL = `inline-flex h-8 min-w-0 items-center gap-1.5 rounded-[10px] border px-2.5 text-ui font-medium transition-colors duration-150`;
 const PLAN_LOOK = {
-  true: "border-[#8B5CF6]/60 bg-[#8B5CF6]/20 text-[#DDD6FE]",
-  false: "border-transparent text-[#A1A1AA] hover:bg-[#27272A] hover:text-[#F4F4F5]",
+  true: "border-iris/60 bg-iris/20 text-iris-pale",
+  false: "border-transparent text-soft hover:bg-press hover:text-bright",
 };
 export const PLAN_MODE_HINT = "The Lead only writes the plan. Nothing is made until you press Use this plan.";
 
@@ -26,24 +25,24 @@ export function updatePlanMode(isOn) {
 
 // `box`: the HTML of the message box. `plan`: {isOn, action}, or nothing where there is no plan mode.
 export const composerHtml = ({ box, plan, send, stop, sendId = "chat-send", canSend = false }) => `
-  <div id="composer" class="chat-composer relative rounded-[22px] border border-[#2A2A30] bg-[#151518]">
-    <div id="composer-files" class="flex flex-wrap gap-2 px-3 pt-3 empty:hidden"></div>
+  <div id="composer" class="chat-composer relative rounded-2xl border border-edge bg-raised">
+    <div id="composer-files" data-own class="flex flex-wrap gap-2 px-3 pt-3 empty:hidden"></div>
     ${box}
     <div class="flex items-center gap-1 px-2 pb-2">
-      <button type="button" data-action="attach" aria-label="Attach pictures or text files" title="Attach pictures or text files" class="${ROUND} text-[#A1A1AA] hover:bg-[#27272A] hover:text-[#F4F4F5]"><i data-lucide="plus" class="h-4.5 w-4.5"></i></button>
+      <button type="button" data-action="attach" aria-label="Attach pictures or text files" title="Attach pictures or text files" class="${ROUND} text-soft hover:bg-press hover:text-bright"><i data-lucide="plus" class="h-4.5 w-4.5"></i></button>
       ${plan ? planHtml(plan) : ""}
-      <div id="model-slot" class="ml-auto min-w-0"></div>
-      <button id="${sendId}" type="button" data-action="${send}" ${canSend ? "" : "disabled"} aria-label="Send" title="Send" class="${ROUND} bg-[#8B5CF6] text-white hover:bg-[#A78BFA] disabled:bg-[#27272A] disabled:text-[#71717A]"><i data-lucide="arrow-up" class="h-4.5 w-4.5"></i></button>
-      ${stop ? `<button id="chat-stop" type="button" data-action="${stop}" aria-label="Stop the answer" title="Stop the answer" class="${ROUND} chat-stop hidden bg-[#F4F4F5] text-[#0A0A0B] hover:bg-white"><i data-lucide="square" class="h-3 w-3 fill-current"></i></button>` : ""}
+      <div id="model-slot" data-own class="ml-auto min-w-0"></div>
+      <button id="${sendId}" type="button" data-action="${send}" ${canSend ? "" : "disabled"} aria-label="Send" title="Send" class="${ROUND} bg-iris-fill text-on-iris hover:bg-iris-lit disabled:bg-press disabled:text-faint"><i data-lucide="arrow-up" class="h-4.5 w-4.5"></i></button>
+      ${stop ? `<button id="chat-stop" type="button" data-action="${stop}" aria-label="Stop the answer" title="Stop the answer" class="${ROUND} chat-stop hidden bg-bright text-ground hover:bg-bright-lit"><i data-lucide="square" class="h-3 w-3 fill-current"></i></button>` : ""}
     </div>
-    <div id="composer-drop" class="pointer-events-none absolute inset-0 hidden items-center justify-center rounded-[22px] border-2 border-dashed border-[#8B5CF6] bg-[#151518]/95 text-sm font-medium text-[#DDD6FE]">Drop to attach</div>
+    <div id="composer-drop" class="pointer-events-none absolute inset-0 hidden items-center justify-center rounded-2xl border-2 border-dashed border-iris bg-raised/95 text-sm font-medium text-iris-pale">Drop to attach</div>
   </div>`;
 
 // A file in the box or in a message. `id`: to draw the small picture (see drawPictures).
 export const fileHtml = ({ id, name, kind, size }, more = "") => `
-  <span class="chat-file relative inline-flex max-w-56 items-center gap-2 rounded-xl border border-[#2E2E35] bg-[#1B1B1F] p-1.5 pr-3 text-left">
-    ${kind === "image" ? `<canvas width="80" height="80" ${id ? `data-picture="${escapeHtml(id)}"` : ""} class="h-10 w-10 shrink-0 rounded-lg bg-[#27272A]" aria-hidden="true"></canvas>` : '<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#27272A] text-[#A1A1AA]"><i data-lucide="file-text" class="h-4 w-4"></i></span>'}
-    <span class="min-w-0"><span class="block truncate text-xs text-[#F4F4F5]">${escapeHtml(name)}</span><span class="block text-[11px] text-[#A1A1AA]">${escapeHtml(sizeText(size))}</span></span>${more}
+  <span class="chat-file relative inline-flex max-w-56 items-center gap-2 rounded-xl border border-edge bg-lift p-1.5 pr-3 text-left">
+    ${kind === "image" ? `<canvas width="80" height="80" ${id ? `data-picture="${escapeHtml(id)}"` : ""} class="h-10 w-10 shrink-0 rounded-lg bg-press" aria-hidden="true"></canvas>` : '<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-press text-soft"><i data-lucide="file-text" class="h-4 w-4"></i></span>'}
+    <span class="min-w-0"><span class="block truncate text-ui text-bright">${escapeHtml(name)}</span><span class="block text-xs text-soft">${escapeHtml(sizeText(size))}</span></span>${more}
   </span>`;
 
 const pictures = new Map(); // id: the small picture, or a promise of it
@@ -86,7 +85,7 @@ const UPLOAD_LIMIT_MS = 60_000;
 // `onFiles`: the send button may have to change.
 export function createComposer({ api, connectors, paint, toast, keyOf, roleOf, onFiles }) {
   const files = new Map(); // key of a chat: what is attached there and not sent
-  const menu = { isOpen: false, search: "" };
+  const menu = { isOpen: false, search: "", isFromBox: false };
   const of = (key = keyOf()) => files.get(key) ?? [];
 
   function drawFiles() {
@@ -96,7 +95,7 @@ export function createComposer({ api, connectors, paint, toast, keyOf, roleOf, o
       .map((file, index) =>
         fileHtml(
           file,
-          `${file.id ? "" : '<span class="chat-uploading absolute inset-0 rounded-xl" role="status"><span class="sr-only">Uploading</span></span>'}<button type="button" data-action="detach" data-index="${index}" aria-label="${escapeHtml(`Remove ${file.name}`)}" class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-[#3F3F46] bg-[#27272A] text-[#F4F4F5] hover:bg-[#3F3F46] ${RING}"><i data-lucide="x" class="h-3 w-3"></i></button>`,
+          `${file.id ? "" : '<span class="chat-uploading absolute inset-0 rounded-xl" role="status"><span class="sr-only">Uploading</span></span>'}<button type="button" data-action="detach" data-index="${index}" aria-label="${escapeHtml(`Remove ${file.name}`)}" class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-press text-bright shadow-window"><i data-lucide="x" class="h-3 w-3"></i></button>`,
         ),
       )
       .join("");
@@ -152,39 +151,39 @@ export function createComposer({ api, connectors, paint, toast, keyOf, roleOf, o
 
   // ---- the menu of models ----
   const rowHtml = ({ tool, model, name, isNow, asksFirst }) =>
-    `<button type="button" data-action="model-choose" data-tool="${escapeHtml(tool)}" data-model="${escapeHtml(model)}" aria-pressed="${isNow}" class="model-row flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] ${isNow ? "text-[#F4F4F5]" : "text-[#D4D4D8]"} hover:bg-[#27272A] ${RING}">
+    `<button type="button" data-action="model-choose" data-tool="${escapeHtml(tool)}" data-model="${escapeHtml(model)}" aria-pressed="${isNow}" class="model-row flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-ui ${isNow ? "text-bright" : "text-body"} hover:bg-press">
       <span class="min-w-0 truncate">${escapeHtml(name)}</span>
-      ${isNow ? '<i data-lucide="check" class="h-4 w-4 shrink-0 text-[#A78BFA]"></i>' : asksFirst ? '<span class="shrink-0 text-[11px] text-[#A1A1AA]">Asks you first</span>' : ""}
+      ${isNow ? '<i data-lucide="check" class="h-4 w-4 shrink-0 text-iris-text"></i>' : asksFirst ? '<span class="shrink-0 text-xs text-soft">Asks you first</span>' : ""}
     </button>`;
 
   const groupHtml = ({ title, rows, problem }) => `<section aria-label="${escapeHtml(title)}" class="py-1">
-      <h3 class="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-[#A1A1AA]">${escapeHtml(title)}</h3>
+      <h3 class="px-2.5 pt-1 pb-0.5 text-xs font-medium text-soft">${escapeHtml(title)}</h3>
       ${rows.map(rowHtml).join("")}
-      ${problem ? `<div class="flex items-center justify-between gap-3 px-2.5 py-1.5 text-xs text-[#A1A1AA]"><span class="min-w-0">${escapeHtml(`Not now: ${problem}.`)}</span><button type="button" data-action="open-connect" class="shrink-0 rounded-full border border-[#3F3F46] px-2.5 py-1 text-[11px] text-[#F4F4F5] hover:border-[#8B5CF6] ${RING}">Connect</button></div>` : ""}
+      ${problem ? `<div class="flex items-center justify-between gap-3 px-2.5 py-1.5 text-ui text-soft"><span class="min-w-0">${escapeHtml(`Not now: ${problem}.`)}</span><button type="button" data-action="open-connect" class="btn btn-sm">Connect</button></div>` : ""}
     </section>`;
 
   const SEARCH_FROM = 10;
   function listHtml(view, role) {
     const groups = modelGroups(view, role);
     const found = searchGroups(groups, menu.search);
-    if (groups.length === 0) return '<p class="p-3 text-xs text-[#A1A1AA]">Looking for your AIs...</p>';
+    if (groups.length === 0) return '<p class="p-3 text-ui text-soft">Looking for your AIs...</p>';
     return found.length === 0
-      ? '<p class="p-3 text-xs text-[#A1A1AA]">No model has that name.</p>'
+      ? '<p class="p-3 text-ui text-soft">No model has that name.</p>'
       : found.map(groupHtml).join("");
   }
 
   function menuHtml(role) {
     const { view, problems, sending } = connectors.state;
-    if (view === null) return '<p class="p-3 text-xs text-[#A1A1AA]">Looking for your AIs...</p>';
+    if (view === null) return '<p class="p-3 text-ui text-soft">Looking for your AIs...</p>';
     const question = jobQuestionHtml(role, connectors.state);
     if (question) return `<div class="px-1 pb-1">${question}</div>`;
     const count = modelGroups(view, role).reduce((sum, { rows }) => sum + rows.length, 0);
     const why = problems.get(role);
-    return `${count >= SEARCH_FROM ? `<input id="model-search" type="search" value="${escapeHtml(menu.search)}" placeholder="Search models" aria-label="Search models" class="mb-1 w-full rounded-lg border border-[#2E2E35] bg-[#111113] px-2.5 py-2 text-[13px] text-[#F4F4F5] placeholder-[#8A8A93] ${RING}" />` : ""}
+    return `${count >= SEARCH_FROM ? `<input id="model-search" type="search" value="${escapeHtml(menu.search)}" placeholder="Search models" aria-label="Search models" class="field mb-1 w-full" />` : ""}
       <div id="model-list" class="max-h-72 overflow-y-auto">${listHtml(view, role)}</div>
-      ${sending.has(role) ? '<p role="status" class="px-2.5 py-2 text-xs text-[#C4B5FD]">One moment, the app checks whether it can work...</p>' : ""}
-      ${why ? `<p role="alert" class="px-2.5 py-2 text-xs text-[#FCA5A5]">${escapeHtml(why)}</p>` : ""}
-      ${role === "lead" ? '<p class="border-t border-[#2E2E35] px-2.5 pt-2 pb-1 text-[11px] leading-snug text-[#A1A1AA]">Who you choose leads all your chats and makes the plans.</p>' : ""}`;
+      ${sending.has(role) ? '<p role="status" class="px-2.5 py-2 text-ui text-iris-text">One moment, the app checks whether it can work...</p>' : ""}
+      ${why ? `<p role="alert" class="px-2.5 py-2 text-ui text-rose-pale">${escapeHtml(why)}</p>` : ""}
+      ${role === "lead" ? '<p class="border-t border-edge px-2.5 pt-2 pb-1 text-xs leading-snug text-soft">Who you choose leads all your chats and makes the plans.</p>' : ""}`;
   }
 
   let shown = "";
@@ -193,9 +192,9 @@ export function createComposer({ api, connectors, paint, toast, keyOf, roleOf, o
     const role = roleOf();
     if (slot === null || role === null) return;
     const { text, problem } = modelLabel(connectors.state.view, role);
-    const html = `<button id="model-button" type="button" data-action="model-menu" aria-haspopup="dialog" aria-expanded="${menu.isOpen}" title="${escapeHtml(problem ? `It cannot answer now: ${problem}` : "Choose who answers")}" class="${PILL} max-w-full border-transparent text-[#D4D4D8] hover:bg-[#27272A] hover:text-[#F4F4F5]">
-        ${problem ? '<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#F59E0B]"></span><span class="sr-only">Cannot answer now.</span>' : ""}<span class="truncate">${escapeHtml(text)}</span><i data-lucide="chevron-down" class="h-3.5 w-3.5 shrink-0 text-[#A1A1AA]"></i></button>
-      ${menu.isOpen ? `<div id="model-menu" role="dialog" aria-label="Choose who answers" class="chat-menu absolute right-2 bottom-12 z-30 w-[min(20rem,calc(100%-1rem))] rounded-2xl border border-[#2E2E35] bg-[#1B1B1F] p-1.5 shadow-2xl">${menuHtml(role)}</div>` : ""}`;
+    const html = `<button id="model-button" type="button" data-action="model-menu" aria-haspopup="dialog" aria-expanded="${menu.isOpen}" title="${escapeHtml(problem ? `It cannot answer now: ${problem}` : "Choose who answers")}" class="${PILL} max-w-full border-transparent text-body hover:bg-press hover:text-bright">
+        ${problem ? '<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber"></span><span class="sr-only">Cannot answer now.</span>' : ""}<span class="truncate">${escapeHtml(text)}</span><i data-lucide="chevron-down" class="h-3.5 w-3.5 shrink-0 text-soft"></i></button>
+      ${menu.isOpen ? `<div id="model-menu" role="dialog" aria-label="Choose who answers" class="chat-menu absolute right-2 bottom-12 z-30 w-[min(20rem,calc(100%-1rem))] rounded-2xl border border-edge bg-lift p-1.5 shadow-2xl">${menuHtml(role)}</div>` : ""}`;
     // The frame of a screen is made anew at times, and then the slot is empty.
     if (html === shown && slot.childElementCount > 0) return;
     const isGrowing = slot.querySelector("#model-menu") !== null;
@@ -226,28 +225,31 @@ export function createComposer({ api, connectors, paint, toast, keyOf, roleOf, o
   }
 
   function openMenu() {
-    Object.assign(menu, { isOpen: true, search: "" });
+    // Opened with /model, the cursor goes back into the message box afterwards.
+    const isFromBox = document.activeElement?.matches("#composer textarea");
+    Object.assign(menu, { isOpen: true, search: "", isFromBox });
     void connectors.refresh();
     drawModel();
     const first = '#model-search, #model-menu [aria-pressed="true"], #model-menu button';
     document.querySelector(first)?.focus({ preventScroll: true });
   }
 
-  function closeMenu({ toButton = false } = {}) {
+  function closeMenu({ giveFocusBack = false } = {}) {
     if (!menu.isOpen) return;
     menu.isOpen = false;
     const role = roleOf();
     if (connectors.state.asking?.role === role) connectors.actions["connector-cancel"]();
     drawModel();
-    if (toButton) document.getElementById("model-button")?.focus();
+    if (giveFocusBack)
+      document.querySelector(menu.isFromBox ? "#composer textarea" : "#model-button")?.focus();
   }
 
   async function chooseModel({ tool, model }) {
     const role = roleOf();
     const now = connectors.state.view.crew[role];
-    if (now.tool === tool && now.model === model) return closeMenu({ toButton: true });
+    if (now.tool === tool && now.model === model) return closeMenu({ giveFocusBack: true });
     // True once it is chosen. With a question first, the menu shows that.
-    if (await connectors.choose(role, { tool, model })) closeMenu({ toButton: true });
+    if (await connectors.choose(role, { tool, model })) closeMenu({ giveFocusBack: true });
   }
 
   document.addEventListener("click", (e) => {
@@ -260,7 +262,7 @@ export function createComposer({ api, connectors, paint, toast, keyOf, roleOf, o
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      return closeMenu({ toButton: true });
+      return closeMenu({ giveFocusBack: true });
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const rows = [...document.querySelectorAll("#model-menu .model-row")];
@@ -309,7 +311,7 @@ export function createComposer({ api, connectors, paint, toast, keyOf, roleOf, o
           document.querySelector('#composer [data-action="attach"]')?.focus();
         },
       ],
-      ["model-menu", () => (menu.isOpen ? closeMenu({ toButton: true }) : openMenu())],
+      ["model-menu", () => (menu.isOpen ? closeMenu({ giveFocusBack: true }) : openMenu())],
       ["model-choose", (el) => void chooseModel(el.dataset)],
     ],
     // After the frame of a screen was made.

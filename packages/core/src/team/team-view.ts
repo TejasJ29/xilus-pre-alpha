@@ -18,7 +18,7 @@ import { findNotes, MAX_QUESTIONS, type FoundMessage } from "./read-messages.ts"
 
 export type TeamView = {
   step: number;
-  others: { step: number; goal: string; state: string }[];
+  others: { step: number; goal: string; files: string[]; state: string }[];
   notes: { from: string; text: string }[];
   ownNotes: string[]; // what it wrote with the work that it corrects now
   asked: { to: string; question: string; answer: string }[];
@@ -26,6 +26,7 @@ export type TeamView = {
 };
 
 const GOAL_CHARS = 200;
+const MAX_FILES_SHOWN = 8; // of each teammate
 const MAX_NOTES_SHOWN = 12;
 export const NO_ANSWER =
   "No answer came. Decide yourself, choose the simplest safe way, and say in your summary what you chose.";
@@ -39,7 +40,8 @@ export const shortGoal = (goal: string) => agentText(goal, GOAL_CHARS).replace(/
 function stateOf({ status }: Task): string {
   if (status === "done") return "done, and its work is in your copy if it was done before you started";
   if (status === "todo" || status === "claimed") return "not started";
-  return status === "cancelled" ? "cancelled" : "not finished";
+  if (status === "cancelled") return "cancelled";
+  return status === "blocked" ? "not finished" : "being done now, at the same time as yours";
 }
 
 const isNote = ({ kind }: Message) => kind === "note";
@@ -84,10 +86,11 @@ export function teamView(db: Database, task: Task): TeamView {
         id: other.id,
         step: index + 1,
         goal: shortGoal(other.goal),
+        files: other.allowedFiles.slice(0, MAX_FILES_SHOWN),
         state: stateOf(other),
       }))
       .filter(({ id }) => id !== task.id)
-      .map(({ step, goal, state }) => ({ step, goal, state })),
+      .map(({ step, goal, files, state }) => ({ step, goal, files, state })),
     notes: notesFor(db, task, tasks),
     ownNotes: submittedMessages(db, task.id)
       .filter(isNote)

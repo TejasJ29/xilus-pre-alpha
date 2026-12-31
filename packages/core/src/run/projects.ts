@@ -18,6 +18,8 @@ import type { Database } from "../storage/db.ts";
 import { listProjectDirs } from "../storage/plans.ts";
 import { payloadOrEmpty, saveEvent } from "../storage/events.ts";
 import { isUncPath } from "../worktree.ts";
+import { runGit } from "../gate/git.ts";
+import { withCheck } from "./basic-check.ts";
 import { hasCheckScript } from "./check-scripts.ts";
 import { readTarget } from "./plan-target.ts";
 import { projectHead } from "./project.ts";
@@ -89,7 +91,7 @@ const PER_PAGE = 100;
 const GITHUB_FRESH_MS = 60_000;
 const DOWNLOAD_LIMIT_MS = 10 * 60_000;
 // GitHub's own rules, and never a name that could be read as an option or as another folder.
-const GITHUB_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$/;
+export const GITHUB_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$/;
 
 const idOf = (dir: string) => createHash("sha256").update(dir).digest("hex").slice(0, 16);
 
@@ -108,7 +110,7 @@ const isRepo = (dir: string) =>
   statSync(join(dir, ".git"), { throwIfNoEntry: false })?.isDirectory() === true;
 
 // "owner/name" when its origin is on GitHub. The address can hold a key, so nothing else of it is kept.
-function githubOf(dir: string): string | null {
+export function githubOf(dir: string): string | null {
   try {
     const settings = readFileSync(join(dir, ".git", "config"), "utf8");
     const origin = /^\[remote "origin"\]([^[]*)/m.exec(settings)?.[1] ?? "";
@@ -197,7 +199,14 @@ export function createProjects(db: Database, options: ProjectsOptions): Projects
       const target = readTarget({ projectDir: dir });
       if (!target.ok) return target.reason;
       if (hasCheckScript({ projectDir: dir }, target.tip)) return null;
-      return 'it has no "check" script in the package.json of its main branch, so every step would be blocked';
+      // Without one the app adds it when work starts, unless the file is one it may not change.
+      const listed = runGit(dir, ["cat-file", "blob", `${target.tip}:package.json`]);
+      try {
+        withCheck(listed.status === 0 ? listed.stdout : null);
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : "its package.json could not be read";
+      }
     } catch {
       return "it could not be read";
     }

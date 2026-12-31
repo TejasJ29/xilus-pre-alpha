@@ -1,13 +1,13 @@
 /* global document */
 // The screen for "Just chat". It looks like the chat with the Lead and uses the same drawing (chat-view.js),
-// but there is no team, no plan and no canvas. The words are in just-chat.ts.
+// but there is no team, no plan and no steps. The words are in just-chat.ts.
 //
 // `page` is what the screen lends it: the requests, and how to go to this screen and draw it.
 import { withPending } from "./chat.ts";
 import { fitInput, followScroll, ONLY_FILES, renderChatShell, updateChat, updateSend } from "./chat-view.js";
 import { escapeHtml } from "./design.js";
+import { createDrafts } from "./drafts.ts";
 import { joinDrafts, notSentText, TALK_LIMITS, talkItems } from "./just-chat.ts";
-import { BUTTON } from "./panel-parts.js";
 import { shortTitle } from "./runs.ts";
 import { TEMPLATE_LOOKS } from "./templates.js";
 
@@ -18,26 +18,26 @@ const SHELL = {
   placeholder: "Ask anything...",
   send: "talk-send",
   stop: "talk-stop",
+  hint: escapeHtml(TALK_LIMITS),
 };
 const SPEAKER = { name: "AI", figure: "Claude" };
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]";
 const { starters } = TEMPLATE_LOOKS.find(({ id }) => id === "just-chat");
 
 const introHtml = () => `
-  <div class="mx-auto w-full max-w-[720px] px-4 pt-10">
-    <h2 class="text-[22px] font-medium tracking-tight text-[#F4F4F5]">What do you want to talk about?</h2>
-    <p class="mt-1.5 text-sm leading-relaxed text-[#A1A1AA]">Ask a question or think out loud. Want something built? <button type="button" data-action="nav-home" class="rounded-[4px] text-[#A78BFA] hover:underline ${FOCUS}">Start a chat with the Lead</button></p>
-    <div class="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">${starters
+  <div class="mx-auto w-full max-w-[740px] px-5 pt-[14vh]">
+    <h2 class="text-2xl font-medium tracking-tight text-bright">What do you want to talk about?</h2>
+    <p class="mt-1.5 text-[15px] text-soft">Ask a question or think out loud. Want something built? <button type="button" data-action="nav-home" class="link mr-0">Start a chat with the Lead</button></p>
+    <div class="home-ideas -mx-2.5">${starters
       .map(
         (text, index) =>
-          `<button type="button" data-action="talk-starter" data-index="${index}" class="rounded-[5px] border border-[#1F1F23] bg-[#0D0D0F] p-3 text-left text-xs leading-snug text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] ${FOCUS}">${escapeHtml(text)}</button>`,
+          `<button type="button" data-action="talk-starter" data-index="${index}" class="row"><i data-lucide="arrow-up-right"></i>${escapeHtml(text)}</button>`,
       )
       .join("")}</div>
   </div>`;
 
 export function createJustChat(page) {
   const { api } = page; // and page.composer(): what is around the message box
-  const drafts = new Map(); // chat id or NEW: what is typed there and not sent
+  const drafts = createDrafts("talk"); // chat id or NEW: what is typed there and not sent
   let chats = [];
   let openId = null; // null: a new chat
   let chat = null; // the open one with all its turns, once it is loaded
@@ -64,7 +64,7 @@ export function createJustChat(page) {
       isAnswering: isAnswering(),
       isSending: isSending || (openId !== null && chat === null),
       problem,
-      canvasRunId: null,
+      boardRunId: null,
       isBusy: () => isSending,
       speaker: SPEAKER,
     });
@@ -96,11 +96,7 @@ export function createJustChat(page) {
     const isNew = document.getElementById("talk")?.dataset.chat !== key();
     if (isNew) {
       mount.innerHTML = `
-        <section id="talk" data-chat="${escapeHtml(key())}" aria-label="Just chat" class="flex h-full flex-col bg-[#0A0A0B]">
-          <div class="flex shrink-0 items-center justify-between gap-4 border-b border-[#1F1F23] bg-[#0D0D0F] px-4 py-2.5">
-            <p class="flex min-w-0 items-center gap-2 text-xs leading-relaxed text-[#A1A1AA]"><i data-lucide="message-square" class="h-3.5 w-3.5 shrink-0 text-[#71717A]"></i><span><strong class="font-medium text-[#F4F4F5]">Just chat.</strong> ${escapeHtml(TALK_LIMITS)}</span></p>
-            ${openId === null ? "" : `<button type="button" data-action="talk-new" class="${BUTTON} shrink-0 ${FOCUS}">New chat</button>`}
-          </div>
+        <section id="talk" data-chat="${escapeHtml(key())}" aria-label="Just chat" class="flex h-full flex-col bg-surface">
           <div id="talk-intro" class="chat-in hidden shrink-0">${introHtml()}</div>
           ${renderChatShell(drafts.get(key()) ?? "", SHELL)}
         </section>`;

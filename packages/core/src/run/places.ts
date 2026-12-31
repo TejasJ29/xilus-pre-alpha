@@ -9,6 +9,7 @@ import type { BuildControl } from "./build-task.ts";
 // blocked and starts nothing more (check-work.ts).
 export type Places = {
   full: () => boolean;
+  hasWaiting: () => boolean;
   used: () => number;
   // Takes a place if one is free. The caller must release it.
   tryTake: () => boolean;
@@ -71,5 +72,5 @@ export function createPlaces(max: (used: number) => number, onFree: () => void =
     }
   }
 
-  return { full, used: () => used, tryTake, release, use, look };
+  return { full, hasWaiting: () => waiting.length > 0, used: () => used, tryTake, release, use, look };
 }

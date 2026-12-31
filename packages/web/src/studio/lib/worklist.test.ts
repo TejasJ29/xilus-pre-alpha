@@ -28,3 +28,9 @@ test("a chat is about its earlier plan while the newest one failed", () => {
   const [item] = workList([chat("c", "2026-01-02T00:00:00Z", ["p1", "p2"])], [ready, failed], []);
   expect(item).toMatchObject({ mood: "you", text: "Ready to start" });
 });
+
+test("a chat that was put away says so, and its plan does not come back alone", () => {
+  const run = { ...aRun([], null, { status: "proposed" }), id: "p1" };
+  const list = workList([{ ...chat("c", "2026-01-02T00:00:00Z", ["p1"]), archived: true }], [run], []);
+  expect(list.map(({ key, isArchived }) => [key, isArchived])).toEqual([["c", true]]);
+});

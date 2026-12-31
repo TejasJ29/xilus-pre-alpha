@@ -114,7 +114,7 @@ export function AllowanceLink() {
       className={`bar-link bar-allowance${isPaused ? " tone-you" : ""}`}
       href={routeHash({ screen: "settings", part: "allowance" })}
     >
-      <span className="bar-allowance-word">{isPaused ? "Agents paused" : "Claude allowance"}</span>
+      <span className="bar-allowance-word">{isPaused ? "Claude paused" : "Claude allowance"}</span>
       {percent === null ? null : (
         <>
           <Meter percent={percent} />

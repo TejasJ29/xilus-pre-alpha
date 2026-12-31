@@ -28,6 +28,7 @@ export type RoleInPlan = {
   name: string;
   description: string;
   isAdded: boolean; // the name and description are the user's or the lead's words
+  usualFiles: string[]; // a guess about where its work lies; nothing holds an agent to it. Empty: not known
   skills: string[]; // names; at most `maxSkills` of them are picked when a step starts
 };
 
@@ -82,10 +83,11 @@ export function planChoices(
     unavailable: agents
       .list()
       .flatMap(({ id, name, reason }) => (reason === null ? [] : [{ id, name, reason }])),
-    roles: listBuildRoles(template, team).map(({ id, name, description, isAdded = false }) => ({
-      ...{ id, name, description, isAdded },
-      skills: skillNames(findBuildRole(template, id, team)?.skills ?? []),
-    })),
+    roles: listBuildRoles(template, team).map(({ id, name, description, isAdded = false }) => {
+      const role = findBuildRole(template, id, team);
+      const usualFiles = isAdded ? [] : (role?.allowedFiles ?? []);
+      return { id, name, description, isAdded, usualFiles, skills: skillNames(role?.skills ?? []) };
+    }),
     maxSkills: MAX_SKILLS_PER_PROMPT,
     minutes: BUILD_TIME_LIMIT_MS / 60_000,
     readers: { lead, reviewer: crew?.reviewer.name ?? claudeName(REVIEW_MODEL) },

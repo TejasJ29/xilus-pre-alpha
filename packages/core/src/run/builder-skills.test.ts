@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeAdapter } from "../agents/claude-adapter.ts";
 import { readyRegistry } from "../agents/test-helpers.ts";
 import { git } from "../gate/test-helpers.ts";
+import { saveAutoPick } from "../storage/auto-pick.ts";
 import { openDatabase, type Database } from "../storage/db.ts";
 import { listEvents, saveEvent } from "../storage/events.ts";
 import { closeProposedPlan, createPlan, markPlanProposed } from "../storage/plans.ts";
@@ -82,6 +83,8 @@ beforeEach(() => {
     `{"type":"system","subtype":"init","tools":[],"mcp_servers":[]}\n{"type":"result","is_error":false}\n`,
   );
   db = openDatabase(":memory:");
+  // These are about a step that stays with its agent; hand-over.test.ts has the handing on.
+  saveAutoPick(db, false);
 });
 afterEach(async () => {
   await runner?.stopRunning();
@@ -267,7 +270,7 @@ describe("the shadow agent in front of a builder", () => {
     const { runner: taskRunner, id } = await picking();
     await taskRunner.stopRunning();
     expect(status(id)).toBe("blocked");
-    expect(latestBlockedReason(db, id)).toBe("the builder was stopped");
+    expect(latestBlockedReason(db, id)).toBe("the app was closed while this step was running");
     nothingBuilt(id);
   });
 

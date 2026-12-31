@@ -8,7 +8,11 @@ import { chooseAgents, type WorkChoice } from "./routing.ts";
 export type AgentStatus = { id: string; name: string; available: boolean; reason: string | null };
 
 // What the lead may choose from: only agents that can be used now.
-export type AgentOffer = { agents: Pick<AgentChoice, "id" | "bestFor">[]; choices: WorkChoice[] };
+// `tool`: the id of its adapter; agents of one tool come from one company.
+export type AgentOffer = {
+  agents: (Pick<AgentChoice, "id" | "bestFor"> & { tool: string })[];
+  choices: WorkChoice[];
+};
 
 export type FoundAgent =
   { ok: true; adapter: AgentAdapter; agent: AgentChoice } | { ok: false; reason: string };
@@ -135,7 +139,11 @@ export function createAgentRegistry(adapters: AgentAdapter[], options: RegistryO
     offer() {
       const usable = available();
       return {
-        agents: usable.map(({ agent }) => ({ id: agent.id, bestFor: agent.bestFor })),
+        agents: usable.map(({ adapter, agent }) => ({
+          id: agent.id,
+          bestFor: agent.bestFor,
+          tool: adapter.id,
+        })),
         choices: chooseAgents(
           ROUTING_TABLE,
           usable.map(({ adapter, agent }) => ({ id: agent.id, adapterId: adapter.id })),

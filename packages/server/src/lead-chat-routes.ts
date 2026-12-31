@@ -2,6 +2,7 @@
 // checks in server.ts already apply.
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import { MAX_TITLE_CHARS } from "../../core/src/chat/chat-marks.ts";
 import { MAX_CHAT_TEXT, type ChatResult } from "../../core/src/chat/chat-runner.ts";
 import { KEY_IN_TEXT, type LeadChatRunner } from "../../core/src/chat/lead-chat.ts";
 import { holdsKey } from "../../core/src/runner/redact.ts";
@@ -31,7 +32,22 @@ const startBody = z.strictObject({
 const messageBody = z.strictObject({ text, planMode, files: filesField });
 const emptyBody = z.strictObject({}).nullish(); // no body at all, or {}
 
-export type LeadChatActions = Omit<LeadChatRunner, "running" | "stopRunning">;
+// A chat's name, pinned, archived. Just chat takes the same (chat-routes.ts).
+export const changeBody = z
+  .strictObject({
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_TITLE_CHARS)
+      .refine((value) => !value.includes("\0"))
+      .optional(),
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+  })
+  .refine((change) => Object.keys(change).length > 0);
+
+export type LeadChatActions = Omit<LeadChatRunner, "running" | "stopRunning" | "folder">;
 
 function isJson(contentType: string | undefined): boolean {
   return contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
@@ -92,6 +108,17 @@ export function registerLeadChatRoutes(
     if (!emptyBody.safeParse(request.body).success) return fail(reply, 400);
     const result = chat.requestPlan(id);
     return result.ok ? reply.code(202).send({ planId: result.planId }) : refuse(reply, result);
+  });
+
+  app.put("/api/lead-chats/:id", { bodyLimit: 2048 }, async (request, reply) => {
+    if (!isJson(request.headers["content-type"])) return fail(reply, 415);
+    const { id } = request.params as { id: string };
+    if (!UUID.test(id)) return fail(reply, 404);
+    const body = changeBody.safeParse(request.body);
+    if (!body.success) return fail(reply, 400);
+    if (holdsKey(body.data.title ?? "")) return reply.code(400).send({ error: KEY_IN_TEXT });
+    const result = chat.change(id, body.data);
+    return result.ok ? reply.send({ chatId: id }) : refuse(reply, result);
   });
 
   app.get("/api/lead-chats", async () => chat.list());

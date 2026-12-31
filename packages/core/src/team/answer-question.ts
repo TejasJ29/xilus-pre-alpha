@@ -24,11 +24,12 @@ export type QuestionInput = {
   // Null: the question is for the Lead.
   teammate: (Pick<Task, "goal"> & { work: TeammateWork }) | null;
   question: string;
+  userSaid?: string[]; // their messages in the chat that asked for the plan
 };
 
 export function buildAnswerPrompt(input: QuestionInput, makeId?: () => string): string {
-  const { planGoal, steps, asker, teammate, question } = input;
-  const fields = [planGoal, ...steps, asker.goal, teammate?.goal ?? "", question];
+  const { planGoal, steps, asker, teammate, question, userSaid = [] } = input;
+  const fields = [planGoal, ...steps, asker.goal, teammate?.goal ?? "", question, ...userSaid];
   const { open, close, data } = dataMarkers(fields, makeId);
   const who =
     teammate === null
@@ -48,7 +49,7 @@ ${AT_SIGN_NOTE}
 
 ## Data
 ${data("What the user wants from the whole plan:", planGoal)}
-${data("The steps of the plan:", fileList(steps))}
+${userSaid.length === 0 ? "" : `${data("What the user said in the chat, newest last:", fileList(userSaid))}\n`}${data("The steps of the plan:", fileList(steps))}
 ${teammate === null ? "" : `${data("Your task:", teammate.goal)}\n`}${data("The task of the teammate who asks:", asker.goal)}
 ${data("The question:", question)}
 

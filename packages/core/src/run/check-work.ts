@@ -16,6 +16,7 @@ import {
   changeTaskStatus,
   checksPassed,
   getTask,
+  recordCheckRun,
   latestSubmission,
   recordReviewCompared,
   userNotes,
@@ -25,6 +26,7 @@ import {
 import type { LeadConfig } from "../team/ask-lead.ts";
 import { findNestedGit, gitIn, gitLinkProblem } from "../worktree.ts";
 import {
+  AgentUnusable,
   fixTask,
   settle,
   stillRunningNote,
@@ -217,12 +219,17 @@ async function fixRound(job: CheckJob, work: Work, failure: TaskFailure): Promis
   const reason = FAILED[failure.from];
   if (failedReviews >= MAX_FIX_ROUNDS) {
     // The state rules turn this one into 'blocked' (task-states.ts).
-    changeTaskStatus(db, id, "working", { reason: `${reason}, also after ${MAX_FIX_ROUNDS} fix rounds` });
+    const details = { handOver: "failed_rounds", ...stillRunningNote(control) };
+    const after = `${reason}, also after ${MAX_FIX_ROUNDS} fix rounds`;
+    changeTaskStatus(db, id, "working", { reason: after, details });
     return false;
   }
   checkFolder(work);
   const noFix = noFixReason(job, work);
-  if (noFix !== null) throw new Error(`${reason}; ${noFix}`);
+  if (noFix !== null) {
+    const agent = config.agents.find(work.task.assignedAgent, { isUnderWay: true });
+    throw agent.ok ? new Error(`${reason}; ${noFix}`) : new AgentUnusable(`${reason}; ${noFix}`);
+  }
   const handedIn = await job.agentPlaces.use(control, async () => {
     if (failure.from === "lead" && approvalMode(db) === "manual") return undefined;
     control.endLead = undefined; // from here on the agent works, and the switch to Manual is not about that
@@ -322,6 +329,9 @@ export async function checkTask(job: CheckJob): Promise<string | null> {
     if (!isAbsolute(checks.scratchDir)) throw new Error("the scratch folder must be an absolute path");
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- the app's own data folder
     mkdirSync(checks.scratchDir, { recursive: true });
+    if (getTask(db, taskId)?.status === "review" && !checksPassed(db, taskId)) {
+      recordCheckRun(db, taskId, "running");
+    }
     const next = () => (checksPassed(db, taskId) ? decideOnce(job) : checkOnce(job));
     let checked = await next();
     while (checked.next === "again") checked = await next();
@@ -331,9 +341,15 @@ export async function checkTask(job: CheckJob): Promise<string | null> {
     try {
       if (getTask(db, taskId)?.status !== "review") return null; // cancelled, or already settled
       const paused = err instanceof AllowancePaused ? pausePayload(err.pause) : null;
-      // The app is closing. The work is fine: the user can have it checked after the next start.
-      if (paused === null && control.stopped && control.stopReason === undefined) return null;
-      const details = { ...paused, ...stillRunningNote(control) };
+      // The app is closing. The work is fine: it is checked again at the next start.
+      if (paused === null && control.stopped && control.stopReason === undefined) {
+        if (control.closing && !control.stillRunning && !checksPassed(db, taskId)) {
+          recordCheckRun(db, taskId, "closed");
+        }
+        return null;
+      }
+      const handOver = err instanceof AgentUnusable ? { handOver: "agent_unusable" } : {};
+      const details = { ...paused, ...handOver, ...stillRunningNote(control) };
       changeTaskStatus(db, taskId, "blocked", { reason, details });
     } catch (saveErr) {
       // It stays in 'review' without a pass that counts, so it shows as "needs_check".

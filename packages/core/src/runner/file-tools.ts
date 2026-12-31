@@ -6,6 +6,7 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { isEnvFile } from "../secret-files.ts";
 
 // `id`: the program's own number for this call, for the log.
 export type FileWork = { tool: string; input: Record<string, unknown>; id?: string | null };
@@ -93,16 +94,10 @@ const DEVICE = /^(?:con|prn|aux|nul|(?:com|lpt)[\d¹²³]|conin\$|conout\$) *(?:
 
 const isGitName = (name: string) => name.toLowerCase() === ".git";
 
-// Files that usually hold passwords. An example file is meant to be read.
-function isPrivate(name: string): boolean {
-  const lower = name.toLowerCase();
-  return /\.env(?:\.|$)/.test(lower) && !lower.endsWith(".env.example");
-}
-
 function checkName(name: string): void {
   if (isGitName(name)) refuse("git's own files are not for you.");
   if (ODD_NAME.test(name) || DEVICE.test(name)) refuse("This name cannot be used.");
-  if (isPrivate(name)) refuse("Files that usually hold passwords (.env) are not for you.");
+  if (isEnvFile(name)) refuse("Files that usually hold passwords (.env) are not for you.");
 }
 
 /* eslint-disable security/detect-non-literal-fs-filename -- every path here comes from placeIn or from a folder below it */
@@ -310,7 +305,7 @@ async function searchText(root: string, input: Input): Promise<string> {
   const needle = plain(wanted);
   const found: string[] = [];
   for await (const { path, full } of filesIn(root, folderFor(root, input.folder))) {
-    if (path.split("/").some(isPrivate)) continue;
+    if (path.split("/").some(isEnvFile)) continue;
     await nextTurn();
     const { size } = lstatSync(full);
     if (size > MAX_SEARCHED_BYTES) continue;

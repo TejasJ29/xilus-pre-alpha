@@ -381,7 +381,8 @@ describe("a task for Codex", () => {
     ],
     [
       "an end while it waits for files",
-      { lines: [GOOD, askApp(), askApp(), ...calls()] },
+      // In one piece: on a slow computer the app could else have done the files before it hears of the end.
+      { lines: [GOOD, { together: [askApp(), askApp(), ...calls()] }] },
       "the builder ended before it had got all the files it asked for",
     ],
     [

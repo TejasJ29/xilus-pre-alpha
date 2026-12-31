@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CLAUDE_IDS } from "../agents/test-helpers.ts";
 import { buildRoleIds } from "../templates/roles.ts";
+import { filesOverlap } from "./files-overlap.ts";
 import * as rules from "./validate-plan.ts";
 
-const { filesOverlap } = rules;
 // Most tests here are not about roles, so they all use the Custom template's only one.
 const RULES = { roles: ["builder"], agents: CLAUDE_IDS };
 const validatePlan = (value: unknown) => rules.validatePlan(value, RULES);

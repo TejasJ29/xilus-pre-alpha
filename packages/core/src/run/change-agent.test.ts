@@ -1,5 +1,6 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- temp paths made by these tests */
 // The user gives a step to another agent after the plan has started. Fake programs only.
+import { saveAutoPick } from "../storage/auto-pick.ts";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -31,7 +32,11 @@ const SONNET = "claude-sonnet";
 const FILE = "src/alpha.txt";
 
 let world: World;
-beforeEach(() => void (world = new World()));
+beforeEach(() => {
+  world = new World();
+  // These are about a step that stays with its agent; hand-over.test.ts has the handing on.
+  saveAutoPick(world.db, false);
+});
 afterEach(() => world.close());
 
 const builderDoes = (...actions: ReviewAction[]) =>

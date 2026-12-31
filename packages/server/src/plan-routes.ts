@@ -19,17 +19,29 @@ import {
 import type { PlanTask } from "../../core/src/plan/validate-plan.ts";
 import type { PlanFinisher } from "../../core/src/run/finish-plan.ts";
 import { plainText } from "../../core/src/run/findings.ts";
+import { ruleFor } from "../../core/src/run/reasons.ts";
+import { lastRepair } from "../../core/src/storage/repairs.ts";
 import { pauseText } from "../../core/src/run/pausing.ts";
 import { holdsKey } from "../../core/src/runner/redact.ts";
 import type { TaskRunner } from "../../core/src/run/task-runner.ts";
-import { agentChange } from "../../core/src/storage/agent-change.ts";
+import { addedCheck } from "../../core/src/run/basic-check.ts";
+import { agentChange, CHOSEN_BY_USER } from "../../core/src/storage/agent-change.ts";
 import { allowancePause } from "../../core/src/storage/allowance.ts";
 import { taskCheckResults } from "../../core/src/storage/check-results.ts";
 import type { Database } from "../../core/src/storage/db.ts";
 import { latestTaskEvent, saveEvent } from "../../core/src/storage/events.ts";
-import { taskPause } from "../../core/src/storage/pauses.ts";
+import { waitingWork } from "../../core/src/storage/pauses.ts";
 import { blockedSecrets } from "../../core/src/storage/secrets.ts";
-import { failStalePlans, getPlan, listPlans, type Plan } from "../../core/src/storage/plans.ts";
+import {
+  failStalePlans,
+  getPlan,
+  listPlanningPlans,
+  listPlans,
+  markPlanFailed,
+  type Plan,
+} from "../../core/src/storage/plans.ts";
+import { HELD_PLAN, MAX_RESUMES, recordResumed, resumesInARow } from "../../core/src/storage/resume.ts";
+import { planLogId } from "../../core/src/storage/plan-final.ts";
 import {
   latestBlockedReason,
   listPlanTasks,
@@ -37,6 +49,7 @@ import {
   submittedCheckFiles,
   approvedBy,
   submittedCommit,
+  taskSize,
   type Task,
 } from "../../core/src/storage/tasks.ts";
 import { leadDecision, openCorrection } from "../../core/src/team/lead-decision.ts";
@@ -57,6 +70,7 @@ export type PlanningConfig = {
   // main.ts passes its LeadRunner's start (so it can stop the lead on shutdown);
   // tests pass a fake so no real Claude call is made. Default: a LeadRunner of its own.
   start?: (goal: string, template: string, team: PlanTeam | null, projectDir?: string) => StartedPlanning;
+  resume?: LeadRunner["resume"];
   // How far a finished plan is on its way to the main branch. main.ts passes the task runner's own;
   // without it `final` is null (tests of other things).
   finalView?: PlanFinisher["view"];
@@ -65,6 +79,8 @@ export type PlanningConfig = {
   // What a step's finished work changes. The Lead in the project chat gets it, to explain a decision.
   difference?: TaskRunner["difference"];
   isRetryWaiting?: TaskRunner["isRetryWaiting"];
+  cutOffView?: TaskRunner["cutOffView"];
+  repairing?: TaskRunner["repairing"];
   crew?: Pick<Crew, "view">; // who leads and reviews; without it Claude
   // main.ts shares one with the project chat, so only one plan is made at a time.
   startPlan?: PlanStarter;
@@ -72,7 +88,33 @@ export type PlanningConfig = {
 
 export const RESTART_REASON = "the server restarted";
 
-// Call once at startup, before serving: a plan still 'planning' then belongs to a run that died
+// Call once at startup, after the agents were looked at: a plan that was being made when the app closed is
+// made now. `resume`: false if that cannot start now; then call again later. True when nothing is left.
+export function resumePlans(
+  db: Database,
+  resume: (plan: Plan) => boolean,
+): { started: number; isDone: boolean } {
+  let started = 0;
+  for (const plan of listPlanningPlans(db)) {
+    const key = planLogId(plan.id);
+    if (resumesInARow(db, key) >= MAX_RESUMES) {
+      markPlanFailed(db, plan.id, HELD_PLAN);
+      saveEvent(db, {
+        type: "plan_failed",
+        agentId: "lead",
+        payload: { planId: plan.id, reason: HELD_PLAN },
+      });
+      continue;
+    }
+    if (!resume(plan)) return { started, isDone: false };
+    recordResumed(db, key);
+    started += 1;
+  }
+  return { started, isDone: true };
+}
+
+// A plan still 'planning' belongs to a run that died with the old server. Each one is marked failed and
+// logged. The app itself picks them up instead (resumePlans); tests use this. belongs to a run that died
 // with the old server, so it can never finish. Each one is marked failed and logged.
 export function failPlansLeftRunning(db: Database): string[] {
   const ids = failStalePlans(db, RESTART_REASON);
@@ -84,9 +126,11 @@ export function failPlansLeftRunning(db: Database): string[] {
 
 export type LeadRunner = {
   start: (goal: string, template: string, team?: PlanTeam | null, projectDir?: string) => StartedPlanning;
+  // Runs the lead again for a plan that is still 'planning'.
+  resume: (plan: Plan) => StartedPlanning;
   // What runs now, in words for the user; empty when idle.
   running: () => string[];
-  // Stops the running lead (if any) and waits until its plan is marked failed. After this,
+  // Stops the running lead (if any) and waits for it. Its plan stays 'planning' for the next start. After this,
   // start() refuses new runs: it is meant for shutting down.
   stopRunning: () => Promise<void>;
 };
@@ -111,16 +155,25 @@ export function createLeadRunner(
     if (closed) throw new Error("the server is shutting down");
     // The one that really makes it, when the user has chosen who leads.
     const model = command === undefined ? modelFor(db, "lead", config.model) : config.model;
-    const plan = createPlanRow(db, { goal, projectDir, model, template, team });
+    return run(createPlanRow(db, { goal, projectDir, model, template, team }));
+  }
+
+  function resume(plan: Plan): StartedPlanning {
+    if (closed) throw new Error("the server is shutting down");
+    return run(plan);
+  }
+
+  function run(plan: Plan): StartedPlanning {
     let stop: () => void = () => {};
     const done = executePlan(db, plan, config.agents.offer(), command, {
       ...extras,
       onStart: (fn) => (stop = fn),
+      isClosing: () => closed,
     });
-    const run = { stop: () => stop(), done };
-    current = run;
+    const job = { stop: () => stop(), done };
+    current = job;
     const clear = () => {
-      if (current === run) current = null;
+      if (current === job) current = null;
     };
     done.then(clear, clear);
     return { planId: plan.id, done };
@@ -135,7 +188,7 @@ export function createLeadRunner(
     await run.done.catch(() => {});
   }
 
-  return { start, running: () => (current === null ? [] : ["1 plan"]), stopRunning };
+  return { start, resume, running: () => (current === null ? [] : ["1 plan"]), stopRunning };
 }
 
 export const PLAN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -234,15 +287,21 @@ function leadWords(db: Database, { id, status }: Task) {
 // when its agent was switched off since (AgentRegistry), and one that is worked on is left alone.
 function agentProblem(db: Database, task: Task, agents?: Pick<AgentRegistry, "find">): string | null {
   if (agents === undefined || !["todo", "blocked", "review"].includes(task.status)) return null;
-  const pause = taskPause(db, task);
+  const pause = waitingWork(db, task);
   const isUnderWay = task.status === "review" || (pause !== null && pause.goOnWith.kind !== "start");
   const found = agents.find(task.assignedAgent, { isUnderWay });
   return found.ok ? null : found.reason;
 }
 
-type LiveFrom = Pick<PlanningConfig, "pausedView" | "isRetryWaiting"> & {
+type LiveFrom = Pick<PlanningConfig, "pausedView" | "isRetryWaiting" | "cutOffView" | "repairing"> & {
   agents?: Pick<AgentRegistry, "find">;
 };
+
+function needsOf(db: Database, task: Task) {
+  if (task.status !== "blocked" || waitingWork(db, task) !== null) return null;
+  const { need, newTry } = ruleFor(latestBlockedReason(db, task.id) ?? "");
+  return { text: need, newTry };
+}
 
 // The real tasks of an approved plan, so a screen can show live states. `tasks` in toJson is the
 // plan as it was approved (with ids t1, t2, ...); these have the ids the events use.
@@ -250,7 +309,13 @@ function liveTasks(
   db: Database,
   planId: string,
   reviewState: ReviewStateOf,
-  { pausedView = () => null, isRetryWaiting = () => false, agents }: LiveFrom,
+  {
+    pausedView = () => null,
+    isRetryWaiting = () => false,
+    cutOffView = () => null,
+    repairing = () => null,
+    agents,
+  }: LiveFrom,
 ) {
   const tasks = listPlanTasks(db, planId);
   const done = new Set(tasks.filter((t) => t.status === "done").map((t) => t.id));
@@ -260,6 +325,9 @@ function liveTasks(
     role: task.role,
     assignedAgent: task.assignedAgent, // also after the user gave the step to another one
     agentProblem: agentProblem(db, task, agents),
+    // How heavy the Lead judged it, or null, and whether the user chose the agent themselves.
+    size: taskSize(db, task.id),
+    chosenByUser: task.assignmentReason === CHOSEN_BY_USER,
     // {from, to, at, hasBegun}: the last time the user gave it to another agent, or null. `tasks` still has the
     // agent of the approved plan.
     agentChange: agentChange(db, task.id),
@@ -278,6 +346,13 @@ function liveTasks(
     // Set when it is 'blocked' only because the user's allowance runs low: until when, and if it goes on by
     // itself (PausedView in run/paused-tasks.ts). It is no failure.
     paused: pausedView(task),
+    // Set when it is 'blocked' only because the app was closed while it ran (CutOffView).
+    cutOff: cutOffView(task),
+    // Set while the app is about to try it again by itself: why, in the words of the block.
+    repairing: repairing(task),
+    // For a step the user has to decide on: what is needed, and if building it again could help.
+    needs: needsOf(db, task),
+    triedAgain: lastRepair(db, task.id)?.cause ?? null,
     // The user pressed Try again or Fix it, and it starts by itself. Until then it is still 'blocked'.
     retryWaiting: isRetryWaiting(task.id),
     review: reviewState(task), // null unless the task is in 'review'
@@ -314,6 +389,7 @@ export function describePlan(
   {
     finalView,
     pausedView,
+    cutOffView,
     difference,
     agents,
   }: Omit<LiveFrom, "isRetryWaiting"> & Pick<PlanningConfig, "finalView" | "difference">,
@@ -330,7 +406,7 @@ export function describePlan(
   const final = finalView?.(planId);
   return {
     ...about,
-    tasks: liveTasks(db, planId, reviewState, { pausedView, agents }).map(
+    tasks: liveTasks(db, planId, reviewState, { pausedView, cutOffView, agents }).map(
       (
         { id, goal, assignedAgent: agent, agentProblem, status, review, leadAsks, blockedReason, paused },
         index,
@@ -362,23 +438,45 @@ function refuse(reply: FastifyReply, refusal: Refusal) {
 
 const currentDir = ({ currentDir: ask, projectDir }: PlanningConfig) => ask?.() ?? projectDir;
 
-export type PlanStarter = (
+export type PlanStarter = ((
   goal: string,
   templateId: string,
   team?: PlanTeam | null,
   projectDir?: string, // without it: the project the user has chosen
-) => PlanStarted;
+) => PlanStarted) & {
+  // For a plan that was being made when the app closed. False: it cannot start now.
+  resume: (plan: Plan) => boolean;
+};
 type PlanStarted =
   { ok: true; planId: string } | { ok: false; status: number; error: string; pausedUntil?: string };
 
 // The one way to have a plan made, for the route and for the project chat. The caller has checked the
 // goal's length and that the template exists.
 export function createPlanStarter(db: Database, planning: PlanningConfig): PlanStarter {
-  const start = planning.start ?? createLeadRunner(db, planning).start;
+  const own = planning.start === undefined ? createLeadRunner(db, planning) : null;
+  const start = planning.start ?? own!.start;
+  const resumeRun = planning.resume ?? own?.resume;
   // Only one lead agent at a time: it is slow and uses the user's usage allowance.
   let running = false;
 
-  return (goal, templateId, team = null, projectDir = currentDir(planning)) => {
+  // Frees the lock when the run has ended. Whatever happens, never crash the server.
+  function follow({ done }: StartedPlanning) {
+    running = true;
+    void Promise.resolve(done)
+      .catch(() => {
+        // The plan row (if any) already holds the outcome; there is nobody to tell here.
+      })
+      .finally(() => {
+        running = false;
+      });
+  }
+
+  const startNew = (
+    goal: string,
+    templateId: string,
+    team: PlanTeam | null = null,
+    projectDir = currentDir(planning),
+  ): PlanStarted => {
     // The goal is stored as it is and given to agents, so a key in it would end up in many places.
     if (holdsKey(goal)) return { ok: false, status: 400, error: KEY_IN_GOAL };
     if (findTemplate(templateId)?.kind === "chat") return { ok: false, status: 400, error: CHAT_ONLY };
@@ -390,24 +488,23 @@ export function createPlanStarter(db: Database, planning: PlanningConfig): PlanS
       return { ok: false, status: 409, error: pauseText(pause), pausedUntil: pause.until };
     }
 
-    running = true;
     let started: StartedPlanning;
     try {
       started = start(goal, templateId, team, projectDir);
     } catch {
-      running = false;
       return { ok: false, status: 500, error: "internal error" };
     }
-    // The run continues after we return. Whatever happens, free the lock and never crash the server.
-    void Promise.resolve(started.done)
-      .catch(() => {
-        // The plan row (if any) already holds the outcome; there is nobody to tell here.
-      })
-      .finally(() => {
-        running = false;
-      });
+    follow(started); // the run continues after we return
     return { ok: true, planId: started.planId };
   };
+
+  function resume(plan: Plan): boolean {
+    if (running || resumeRun === undefined || allowancePause(db) !== null) return false;
+    follow(resumeRun(plan));
+    return true;
+  }
+
+  return Object.assign(startNew, { resume });
 }
 
 export function registerPlanRoutes(
@@ -457,6 +554,7 @@ export function registerPlanRoutes(
       liveTasks: liveTasks(db, id, reviewState, planning),
       messages: shownMessages(db, id), // what its agents wrote to each other, oldest first. Untrusted text.
       collected: planCollected(db, id),
+      basicCheck: addedCheck(db, id) !== null, // the app added a check script, because the project had none
       final: planning.finalView?.(id) ?? null,
     };
   });

@@ -5,6 +5,7 @@ import { clean } from "../runner/redact.ts";
 import type { Database } from "../storage/db.ts";
 import { mergedByApp } from "../storage/plan-final.ts";
 import { planMerges } from "../storage/tasks.ts";
+import { addedCheck } from "./basic-check.ts";
 import { checkFilesOf } from "./check-scripts.ts";
 import { readableDiff, readableDiffCut } from "./diff-lines.ts";
 import { mark } from "./diff-marks.ts";
@@ -56,7 +57,9 @@ export function planContents(
 ): PlanContents {
   const { mainTip, planTip, candidate } = tips;
   const merges = planMerges(db, planId);
+  const added = addedCheck(db, planId);
   const ownCommits = new Set([
+    ...(added === null ? [] : [added.commit]),
     ...merges.map((m) => m.mergeCommit),
     ...merges.flatMap((m) => commitsBetween(repo, m.baseCommit, m.commit).map(({ commit }) => commit)),
   ]);

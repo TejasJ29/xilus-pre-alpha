@@ -73,6 +73,27 @@ async function startChat(text = "a page"): Promise<string> {
 }
 
 describe("lead chat routes", () => {
+  test("renames, pins and archives a chat, and checks what is asked", async () => {
+    const id = await startChat();
+    const put = (url: string, payload: object | string, type = "application/json") =>
+      app.inject({ method: "PUT", url, headers: { ...headers, "content-type": type }, payload });
+    const url = `/api/lead-chats/${id}`;
+    expect((await put(url, { title: " My page ", pinned: true })).statusCode).toBe(200);
+    expect((await get("/api/lead-chats")).json()).toMatchObject([{ title: "My page", pinned: true }]);
+    for (const bad of [{}, { title: "  " }, { title: "x".repeat(101) }, { title: "a\0" }, { pin: true }]) {
+      expect((await put(url, bad)).statusCode).toBe(400);
+    }
+    expect((await put(url, { title: KEY })).json()).toEqual({ error: expect.stringMatching(/key/) });
+    expect((await put(url, "pinned", "text/plain")).statusCode).toBe(415);
+    expect((await put(`/api/lead-chats/${UNKNOWN}`, { pinned: true })).statusCode).toBe(404);
+    f.says(proposal());
+    await post(`${url}/messages`, { text: "make it" });
+    await idle();
+    expect((await put(url, { archived: true })).statusCode).toBe(409); // its plan is being made
+    endPlanning();
+    expect(leadChat.list()).toMatchObject([{ archived: false }]);
+  });
+
   test("in plan mode the page gets the whole written plan, and asks for the steps itself", async () => {
     f.says(proposal("What you get: a blue page"));
     const start = { text: "a page", template: "web-dev" };

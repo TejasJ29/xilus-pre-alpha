@@ -88,12 +88,14 @@ describe("a made-up second agent", () => {
       ["task_created", expect.anything()],
       ["task_claimed", expect.anything()],
       ["task_started", expect.anything()],
-      ["builder_process", false], // the app's own note
+      ["builder_starting", false], // the app's own notes
+      ["builder_process", false],
+      ["builder_limits", false],
       ["agent_message", true],
       ["file_changed", true],
       ["task_submitted", expect.anything()],
     ]);
-    expect(events[4]!.payload).toEqual({ text: "hello there" });
+    expect(events[6]!.payload).toEqual({ text: "hello there" });
 
     const got = JSON.parse(readFileSync(recordFile, "utf8"));
     expect(got.args.at(-1)).toBe("brain=pencil");
@@ -157,7 +159,7 @@ describe("an adapter that tries to skip the rules", () => {
     expect(events.filter((e) => e.type === "task_submitted")).toHaveLength(1);
     expect(events.find((e) => e.type === "task_submitted")?.payload.commit).not.toBe("x");
     expect(listEvents(db).some((e) => e.type === "review_result")).toBe(false);
-    expect(listEvents(db).every((e) => e.taskId === id)).toBe(true);
+    expect(listEvents(db).every((e) => e.taskId === id || e.type === "plan_started")).toBe(true);
     const message = events.find((e) => e.type === "agent_message");
     expect(message).toMatchObject({ agentId: "scribe", payload: { apiKey: "[REDACTED]", n: 1 } });
     // The gap is told once.

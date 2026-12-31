@@ -39,6 +39,10 @@ describe("what the user sees about a plan before it starts", () => {
     expect(roles[0]?.skills).toHaveLength(8);
     expect(roles[1]?.skills.length).toBeGreaterThan(8);
     expect(maxSkills).toBe(3);
+    expect(roles.map(({ usualFiles }) => usualFiles)).toEqual([
+      ["src/web/**", "public/**", "tests/web/**"],
+      [],
+    ]);
   });
 
   test("the general builder has no skills", async () => {

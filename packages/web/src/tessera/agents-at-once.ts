@@ -23,7 +23,7 @@ const REASONS: Record<string, (view: AgentsAtOnce) => string> = {
 
 // What number counts now, and why.
 export function agentsText(view: AgentsAtOnce, isPaused = false): string {
-  if (isPaused) return "No agent starts now: your Claude allowance is running low.";
+  if (isPaused) return "No Claude agent starts now: your Claude allowance is running low.";
   const { setting, now, why, fits, working } = view;
   const reason = Object.hasOwn(REASONS, why) ? REASONS[why]!(view) : ".";
   const tooMany =

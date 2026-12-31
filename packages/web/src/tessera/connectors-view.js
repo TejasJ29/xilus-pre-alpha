@@ -8,6 +8,7 @@ import {
   CREW_MEANS,
   crewRows,
   INTRO,
+  jobsOf,
   leadText,
   modelGroups,
   needsQuestion,
@@ -19,51 +20,49 @@ import {
   SWITCHES_MEAN,
 } from "./connectors.ts";
 import { escapeHtml } from "./design.js";
+import { BUTTON, heading, MAIN_BUTTON, PICK } from "./panel-parts.js";
 import { connectList, gate, isMoving, offersConnect } from "../studio/lib/connections.ts";
 import { readSaved, writeSaved } from "../studio/lib/saved.ts";
 import { OLD_LINK_TEXT } from "../token.ts";
 
-const TONES = {
-  good: "border-[#22C55E]/40 bg-[#22C55E]/10 text-[#4ADE80]",
-  warn: "border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#FBBF24]",
-  bad: "border-[#EF4444]/40 bg-[#EF4444]/10 text-[#F87171]",
-  quiet: "border-[#27272A] bg-[#18181B] text-[#A1A1AA]",
-};
-const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]";
-const BUTTON = `rounded-[5px] border border-[#27272A] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#D4D4D8] hover:border-[#8B5CF6]/60 disabled:cursor-not-allowed disabled:opacity-50 ${RING}`;
-const MAIN_BUTTON = `rounded-[5px] bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#A78BFA] disabled:cursor-not-allowed disabled:opacity-50 ${RING}`;
+// An AI that is not here, and that has no job, is nothing the user has to do something about.
+const isMissed = (tool, view) => tool.isInstalled || jobsOf(tool, view.crew).length > 0;
 
-const SELECT = `mt-1 w-full rounded-[4px] border border-[#27272A] bg-[#111113] px-2 py-1.5 text-xs text-[#F4F4F5] ${RING}`;
+// How a tool is, in words. That it is ready is what one expects, so it is not said. A tile goes with it where the
+// user has to do something.
+function stateHtml({ text, tone }, tool, view) {
+  if (tone === "good") return "";
+  const look = tone === "bad" ? "is-bad" : tone === "warn" && isMissed(tool, view) ? "is-warn" : "";
+  return `<span class="state ${look}">${escapeHtml(text)}</span>`;
+}
 
 const switchHtml = (action, id, name, on, isLocked) =>
-  `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(name)}" data-action="${action}" data-id="${escapeHtml(id)}" ${isLocked ? "disabled" : ""} class="w-11 shrink-0 rounded-[4px] border px-2 py-1 text-center text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${RING} ${on ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#C4B5FD]" : "border-[#27272A] bg-[#18181B] text-[#A1A1AA]"}">${on ? "On" : "Off"}</button>`;
+  `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(name)}" data-action="${action}" data-id="${escapeHtml(id)}" ${isLocked ? "disabled" : ""} class="switch"></button>`;
 
-const alertHtml = (text) =>
-  text
-    ? `<p role="alert" class="mt-3 rounded-[4px] border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs leading-relaxed break-words text-[#FCA5A5]">${escapeHtml(text)}</p>`
-    : "";
+const alertHtml = (text) => (text ? `<p role="alert" class="note note-bad">${escapeHtml(text)}</p>` : "");
+
+const nameHtml = ({ name, maker }) =>
+  `${escapeHtml(name)}${maker === name || !maker ? "" : ` <span class="company-maker">${escapeHtml(maker)}</span>`}`;
 
 function stepHtml({ text, command }, copied) {
   const isCopied = command !== undefined && copied === command;
   const row = command
-    ? `<div class="mt-1.5 flex items-stretch gap-2">
-        <code class="min-w-0 flex-1 rounded-[4px] border border-[#27272A] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] break-all text-[#E4E4E7] select-all">${escapeHtml(command)}</code>
-        <button type="button" data-action="connector-copy" data-command="${escapeHtml(command)}" class="${BUTTON} shrink-0">${isCopied ? "Copied" : "Copy"}</button>
-      </div>`
+    ? `<div class="command"><code>${escapeHtml(command)}</code>
+        <button type="button" data-action="connector-copy" data-command="${escapeHtml(command)}" class="btn btn-sm">${isCopied ? "Copied" : "Copy"}</button></div>`
     : "";
-  return `<li class="pl-1">${escapeHtml(text)}${row}</li>`;
+  return `<li>${escapeHtml(text)}${row}</li>`;
 }
 
 function guideHtml({ title, isOptional, steps, link }, id, { copied, opened }) {
-  const list = `<ol class="mt-2 list-decimal space-y-2 pl-4 text-xs leading-relaxed text-[#D4D4D8]">${steps.map((step) => stepHtml(step, copied)).join("")}</ol>
-    ${link ? `<p class="mt-2 text-xs"><a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="break-all text-[#A78BFA] underline ${RING}">${escapeHtml(link)}</a></p>` : ""}`;
+  const list = `<ol class="guide">${steps.map((step) => stepHtml(step, copied)).join("")}</ol>
+    ${link ? `<p class="mt-2"><a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="link break-all">${escapeHtml(link)}</a></p>` : ""}`;
   // What the user does not have to do stays folded.
   if (isOptional) {
-    return `<div class="mt-3">
-      <button type="button" data-action="connector-guide" data-id="${escapeHtml(id)}" aria-expanded="${opened.has(id)}" class="text-xs text-[#A1A1AA] underline hover:text-[#F4F4F5] ${RING}">${escapeHtml(title)}</button>
+    return `<div class="mt-2">
+      <button type="button" data-action="connector-guide" data-id="${escapeHtml(id)}" aria-expanded="${opened.has(id)}" class="row fold-head"><i data-lucide="chevron-right"></i>${escapeHtml(title)}</button>
       ${opened.has(id) ? list : ""}</div>`;
   }
-  return `<div class="mt-3"><h4 class="text-xs font-medium text-[#F4F4F5]">${escapeHtml(title)}</h4>${list}</div>`;
+  return `<h4 class="part-title mt-3!">${escapeHtml(title)}</h4>${list}`;
 }
 
 // `role`: it is asked for this job and not for building. The model is chosen by then.
@@ -75,23 +74,28 @@ function questionHtml(tool, { picked, role, isSending }) {
         `<optgroup label="${escapeHtml(group.title)}">${group.models.map(({ id, price }) => `<option value="${escapeHtml(id)}" ${id === picked ? "selected" : ""}>${escapeHtml(`${id} (${priceText(price)})`)}</option>`).join("")}</optgroup>`,
     )
     .join("");
-  return `<div role="group" aria-label="${escapeHtml(title)}" class="mt-3 rounded-[5px] border border-[#F59E0B]/40 bg-[#161106] p-3">
-    <h4 class="text-xs font-medium text-[#FBBF24]">${escapeHtml(title)}</h4>
+  return `<div role="group" aria-label="${escapeHtml(title)}" class="ask">
+    <h4 class="part-title">${escapeHtml(title)}</h4>
     ${
       role
-        ? `<p class="mt-2.5 text-xs text-[#A1A1AA]">Model: <span class="font-mono break-all text-[#F4F4F5]">${escapeHtml(picked)}</span></p>`
-        : `<label for="connector-model" class="mt-2.5 block text-xs text-[#F4F4F5]">Model</label>
-    <select id="connector-model" ${isSending ? "disabled" : ""} class="${SELECT}">
+        ? `<p>Model: <span class="font-mono text-xs break-all text-bright">${escapeHtml(picked)}</span></p>`
+        : `<label for="connector-model">Model</label>
+    <select id="connector-model" ${isSending ? "disabled" : ""} class="field">
       <option value="">Choose a model</option>${options}
     </select>`
     }
-    <ul class="mt-2.5 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-[#D4D4D8]">${points.map((point) => `<li class="break-words">${escapeHtml(point)}</li>`).join("")}</ul>
-    <div class="mt-3 flex justify-end gap-2">
+    <ul class="ask-points">${points.map((point) => `<li>${escapeHtml(point)}</li>`).join("")}</ul>
+    <div class="foot-buttons mt-3.5">
       <button type="button" data-action="connector-cancel" ${isSending ? "disabled" : ""} class="${BUTTON}">Not now</button>
       <button type="button" data-action="connector-agree" data-id="${escapeHtml(tool.id)}" ${canAgree && !isSending ? "" : "disabled"} class="${MAIN_BUTTON}">${isSending ? "Checking its limits..." : escapeHtml(button)}</button>
     </div>
   </div>`;
 }
+
+// The model a tool works with, and the way to another one.
+const modelHtml = (tool, card, isSending) =>
+  `<div class="setting-line mt-2"><p class="is-wide text-soft">Model: <span class="font-mono text-xs break-all text-bright">${escapeHtml(card.model)}</span></p>
+    <button type="button" data-action="connector-ask" data-id="${escapeHtml(tool.id)}" ${isSending || !card.canChangeModel ? "disabled" : ""} class="btn btn-sm">Change</button></div>`;
 
 function cardHtml(tool, state) {
   const card = cardOf(tool, state.view);
@@ -99,41 +103,33 @@ function cardHtml(tool, state) {
   const isAsking = asking?.id === tool.id && !asking.role;
   const isSending = sending.has(tool.id);
   const facts = card.facts
-    .map(
-      ({ label, value }) =>
-        `<div class="min-w-0"><dt class="text-[11px] text-[#71717A]">${escapeHtml(label)}</dt><dd class="text-xs break-words text-[#D4D4D8]">${escapeHtml(value)}</dd></div>`,
-    )
+    .map(({ label, value }) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`)
     .join("");
   const agents = card.agents
     .map(
-      ({ id, name, on, isLocked, hint }) => `<li class="flex items-center justify-between gap-3 py-1.5">
-        <div class="min-w-0 text-xs text-[#F4F4F5]">${escapeHtml(name)}${hint ? `<div class="text-[11px] text-[#71717A]">${escapeHtml(hint)}</div>` : ""}</div>
+      ({ id, name, on, isLocked, hint }) => `<li>
+        <div class="min-w-0 text-body">${escapeHtml(name)}${hint ? `<p class="setting-text mt-0!">${escapeHtml(hint)}</p>` : ""}</div>
         ${switchHtml("connector-agent", id, name, on, isLocked || sending.has(id))}</li>`,
     )
     .join("");
-  const model =
-    card.model !== null && !isAsking
-      ? `<div class="mt-3 flex items-center justify-between gap-3 border-t border-[#1F1F23] pt-3">
-          <div class="min-w-0 text-xs text-[#A1A1AA]">Model: <span class="font-mono break-all text-[#F4F4F5]">${escapeHtml(card.model)}</span></div>
-          <button type="button" data-action="connector-ask" data-id="${escapeHtml(tool.id)}" ${isSending || !card.canChangeModel ? "disabled" : ""} class="${BUTTON} shrink-0">Change</button></div>`
-      : "";
-  return `<section aria-label="${escapeHtml(tool.name)}" class="rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] p-3.5">
-    <div class="flex items-center justify-between gap-3">
-      <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <h3 class="text-sm font-medium text-[#F4F4F5]">${escapeHtml(tool.name)}</h3>
-        <span class="text-[11px] text-[#71717A]">${escapeHtml(tool.maker === tool.name ? "" : tool.maker)}</span>
-        <span class="rounded-[4px] border px-1.5 py-0.5 text-[11px] ${TONES[card.badge.tone]}">${escapeHtml(card.badge.text)}</span>
-      </div>
+  const guide = card.guide && {
+    ...card.guide,
+    isOptional: card.guide.isOptional || !isMissed(tool, state.view),
+  };
+  return `<section aria-label="${escapeHtml(tool.name)}" class="company">
+    <div class="setting-line">
+      <h3 class="is-wide">${nameHtml(tool)}</h3>
+      ${stateHtml(card.badge, tool, state.view)}
       ${card.toolSwitch ? switchHtml("connector-tool", tool.id, tool.name, card.toolSwitch.on, card.toolSwitch.isLocked || isSending || isAsking) : ""}
     </div>
-    <dl class="mt-2.5 grid grid-cols-3 gap-3">${facts}</dl>
-    <p class="mt-2.5 text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(card.text)}</p>
-    ${card.note ? `<p class="mt-1.5 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(card.note)}</p>` : ""}
-    ${agents ? `<ul class="mt-2.5 divide-y divide-[#1F1F23] border-t border-[#1F1F23]">${agents}</ul>` : ""}
-    ${model}
+    <p class="say is-soft mt-1!">${escapeHtml(card.text)}</p>
+    ${card.note ? `<p class="say is-soft mt-1.5!">${escapeHtml(card.note)}</p>` : ""}
+    ${tool.isInstalled === false ? "" : `<dl class="company-facts">${facts}</dl>`}
+    ${agents ? `<ul class="switches">${agents}</ul>` : ""}
+    ${card.model !== null && !isAsking ? modelHtml(tool, card, isSending) : ""}
     ${isAsking ? questionHtml(tool, { ...asking, isSending }) : ""}
     ${alertHtml(problems.get(tool.id))}
-    ${card.guide ? guideHtml(card.guide, tool.id, state) : ""}
+    ${guide ? guideHtml(guide, tool.id, state) : ""}
   </section>`;
 }
 
@@ -169,24 +165,26 @@ function crewHtml(state) {
       ({ id, name, leadModels }) =>
         `<optgroup label="${escapeHtml(name)}">${leadModels.map((model) => option(`${id}:${model.id}`, model.name)).join("")}</optgroup>`,
     );
-    return `<li class="py-2.5">
-      <label for="connector-crew-${role}" class="block text-xs font-medium text-[#F4F4F5]">${escapeHtml(title)}</label>
-      <p class="text-[11px] leading-relaxed text-[#A1A1AA]">${escapeHtml(text)}</p>
-      <select id="connector-crew-${role}" data-role="${role}" ${isSending ? "disabled" : ""} class="${SELECT}">
-        ${none}${isListed ? "" : option(now, member.name, "disabled")}${groups.join("")}
-      </select>
-      ${isSending ? `<p role="status" class="mt-1.5 text-[11px] text-[#A1A1AA]">${ONE_MOMENT}</p>` : ""}
-      ${problem && !isAsked ? `<p class="mt-1.5 text-[11px] text-[#FBBF24]">${escapeHtml(`It cannot work now: ${problem}.`)}</p>` : ""}
+    return `<li class="crew-row">
+      <div class="setting-line">
+        <div class="is-wide"><label for="connector-crew-${role}" class="setting-name block">${escapeHtml(title)}</label>
+          <p class="setting-text">${escapeHtml(text)}</p></div>
+        <select id="connector-crew-${role}" data-role="${role}" ${isSending ? "disabled" : ""} class="field">
+          ${none}${isListed ? "" : option(now, member.name, "disabled")}${groups.join("")}
+        </select>
+      </div>
+      ${isSending ? `<p role="status" class="setting-text mt-1.5!">${ONE_MOMENT}</p>` : ""}
+      ${problem && !isAsked ? `<p class="mt-1.5 text-amber">${escapeHtml(`It cannot work now: ${problem}.`)}</p>` : ""}
       ${jobQuestionHtml(role, state)}
       ${alertHtml(problems.get(role))}
     </li>`;
   });
   if (rows.length === 0) return "";
-  return `<section aria-label="Who leads, reviews and chats" class="mt-3 rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] px-3.5 py-2">
-    <ul class="divide-y divide-[#1F1F23]">${rows.join("")}</ul>
-    <p class="pt-1 pb-1.5 text-[11px] leading-relaxed text-[#A1A1AA]">${escapeHtml(CREW_MEANS)}</p>
+  return `<section aria-label="Who leads, reviews and chats" class="mt-1.5">
+    <ul class="rows">${rows.join("")}</ul>
+    <p class="small-print mt-0!">${escapeHtml(CREW_MEANS)}</p>
   </section>
-  <h3 class="mt-4 text-xs font-medium text-[#F4F4F5]">Your AIs, and who may build</h3>`;
+  <h3 class="part-title is-large">Your AIs, and who may build</h3>`;
 }
 const ONE_MOMENT = "One moment... The app looks whether it can work. This can take up to a minute.";
 
@@ -194,40 +192,37 @@ export function connectorsHtml(state) {
   const { view, isLooking, loadProblem } = state;
   if (view === null) {
     return loadProblem
-      ? `${alertHtml(loadProblem)}<button type="button" data-action="connectors-check" class="${BUTTON} mt-3">Try again</button>`
-      : `<p role="status" class="text-xs text-[#A1A1AA]">Looking for your AI tools...</p>`;
+      ? `${alertHtml(loadProblem)}<button type="button" data-action="connectors-check" class="btn mt-3">Try again</button>`
+      : `<p role="status" class="text-soft">Looking for your AI tools...</p>`;
   }
   const isBusy = isLooking || view.isChecking;
-  return `<div class="flex items-start justify-between gap-4">
-      <p class="text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(INTRO)}</p>
-      <button type="button" data-action="connectors-check" ${isBusy ? "disabled" : ""} class="${BUTTON} shrink-0">${isBusy ? "Looking..." : "Check again"}</button>
+  return `<div class="setting-line">
+      <p class="is-wide say is-soft mt-0!">${escapeHtml(INTRO)}</p>
+      <button type="button" data-action="connectors-check" ${isBusy ? "disabled" : ""} class="btn btn-sm">${isBusy ? "Looking..." : "Check again"}</button>
     </div>
     ${alertHtml(loadProblem)}
     ${crewHtml(state)}
-    <div class="mt-3 space-y-3">${view.tools.map((tool) => cardHtml(tool, state)).join("")}</div>
-    <p class="mt-3 text-[11px] leading-relaxed text-[#71717A]">${escapeHtml(SWITCHES_MEAN)}</p>`;
+    <div class="rows companies">${view.tools.map((tool) => cardHtml(tool, state)).join("")}</div>
+    ${heading("What a switch does")}
+    <ul class="small-print is-list">${sentencesOf(SWITCHES_MEAN)
+      .map((sentence) => `<li>${escapeHtml(sentence)}</li>`)
+      .join("")}</ul>`;
 }
+// A long text is easier to read as one line for each thing it says.
+const sentencesOf = (text) => text.split(/(?<=\.) (?=[A-Z])/);
 
 // A box with a tick. While its press is on the way it stays in place, so that the keyboard does too.
-const tickHtml = (isOn) =>
-  `<span aria-hidden="true" class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border ${isOn ? "border-[#8B5CF6] bg-[#8B5CF6] text-white" : "border-[#52525B] bg-[#111113]"}">${isOn ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5"><path d="M20 6 9 17l-5-5"/></svg>' : ""}</span>`;
-
-const checkboxHtml = ({ action, id, name, isOn, isLocked, isBusy, hint }, look, inside) =>
-  `<button type="button" role="checkbox" aria-checked="${isOn}" aria-label="${escapeHtml(name)}" aria-busy="${isBusy}" data-action="${action}" data-id="${escapeHtml(id)}" ${isLocked ? "disabled" : ""} ${hint ? `title="${escapeHtml(hint)}"` : ""} class="flex items-center text-left transition-colors disabled:cursor-not-allowed ${RING} ${look}">${tickHtml(isOn)}${inside}</button>`;
+const checkboxHtml = ({ action, id, name, isOn, isLocked, isBusy, hint }, more, inside) =>
+  `<button type="button" role="checkbox" aria-checked="${isOn}" aria-label="${escapeHtml(name)}" aria-busy="${isBusy}" data-action="${action}" data-id="${escapeHtml(id)}" ${isLocked ? "disabled" : ""} ${hint ? `title="${escapeHtml(hint)}"` : ""} class="${PICK} ${more}"><span class="mark" aria-hidden="true"></span>${inside}</button>`;
 
 function agentTicks(card, sending) {
   const hint = card.agents.find((agent) => agent.hint)?.hint;
   const ticks = card.agents.map((agent) => {
     const tick = { ...agent, action: "connector-agent", isOn: agent.on, isBusy: sending.has(agent.id) };
-    const look = `gap-2 rounded-[5px] border px-2.5 py-2 ${agent.on ? "border-[#8B5CF6]/60 bg-[#8B5CF6]/10" : "border-[#27272A] hover:border-[#52525B]"}`;
-    return checkboxHtml(
-      tick,
-      look,
-      `<span class="min-w-0 text-xs break-words text-[#F4F4F5]">${escapeHtml(agent.name)}</span>`,
-    );
+    return checkboxHtml(tick, "", `<span class="pick-name">${escapeHtml(agent.name)}</span>`);
   });
-  return `<div role="group" aria-label="Who may build" class="grid grid-cols-2 gap-2">${ticks.join("")}</div>
-    ${hint ? `<p class="mt-2 text-[11px] text-[#A1A1AA]">${escapeHtml(hint)}</p>` : ""}`;
+  return `<div role="group" aria-label="Who may build" class="picks picks-two">${ticks.join("")}</div>
+    ${hint ? `<p class="small-print">${escapeHtml(hint)}</p>` : ""}`;
 }
 
 // One AI of the window "Connect your AI": the whole head is the tick, and all else shows only when it matters.
@@ -241,8 +236,8 @@ function choiceHtml(tool, state) {
   const isUsable = tool.state === "ready" || tool.state === "off";
   // Nothing works without this one, so its steps are not folded.
   const isOpen = isNeeded || opened.has(tool.id);
-  const words = `<span class="min-w-0 flex-1"><span class="block text-sm font-medium text-[#F4F4F5]">${escapeHtml(tool.name)}${tool.maker === tool.name ? "" : ` <span class="text-[11px] font-normal text-[#A1A1AA]">${escapeHtml(tool.maker)}</span>`}</span>
-    <span class="mt-0.5 block text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(isSending && !isAsking ? "One moment..." : pick.text)}</span></span>`;
+  const words = `<span class="min-w-0"><span class="pick-name">${nameHtml(tool)}</span>
+    <span class="pick-text">${escapeHtml(isSending && !isAsking ? "One moment..." : pick.text)}</span></span>`;
   const canTick = !isNeeded && (pick.isOn || pick.setup === null);
   const head = canTick
     ? checkboxHtml(
@@ -250,25 +245,24 @@ function choiceHtml(tool, state) {
           ...{ action: "connector-tool", id: tool.id, name: tool.name, isOn: pick.isOn || isAsking },
           ...{ isLocked: pick.isLocked && !isAsking, isBusy: isSending || pick.isBusy },
         },
-        "min-w-0 flex-1 gap-3 rounded-[4px] p-3.5",
+        "is-wide -mx-3",
         words,
       )
-    : `<div class="flex min-w-0 flex-1 items-center gap-3 p-3.5">${words}</div>`;
+    : `<div class="is-wide">${words}</div>`;
   const badge =
-    isNeeded && pick.setup === null ? (pick.isBusy ? card.badge : { text: "Always on", tone: "good" }) : null;
+    isNeeded && pick.setup === null
+      ? pick.isBusy
+        ? card.badge
+        : { text: "Always on", tone: "quiet" }
+      : null;
   const side = pick.setup
     ? isNeeded
-      ? `<span class="mr-3.5 shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[11px] ${TONES[card.badge.tone]}">${escapeHtml(card.badge.text)}</span>`
-      : `<button type="button" data-action="connector-guide" data-id="${escapeHtml(tool.id)}" aria-expanded="${isOpen}" aria-label="${escapeHtml(`${pick.setup}: ${tool.name}`)}" class="${BUTTON} mr-3.5 shrink-0">${isOpen ? "Hide steps" : pick.setup}</button>`
+      ? stateHtml(card.badge, tool, view)
+      : setupHtml(tool, pick.setup, isOpen)
     : badge
-      ? `<span class="mr-3.5 shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[11px] ${TONES[badge.tone]}">${escapeHtml(badge.text)}</span>`
+      ? stateHtml(badge, tool, view)
       : "";
-  const model =
-    card.model !== null && !isAsking
-      ? `<div class="flex items-center justify-between gap-3">
-          <p class="min-w-0 text-xs text-[#A1A1AA]">Model: <span class="font-mono break-all text-[#F4F4F5]">${escapeHtml(card.model)}</span></p>
-          <button type="button" data-action="connector-ask" data-id="${escapeHtml(tool.id)}" ${isSending || !card.canChangeModel ? "disabled" : ""} class="${BUTTON} shrink-0">Change</button></div>`
-      : "";
+  const model = card.model !== null && !isAsking ? modelHtml(tool, card, isSending) : "";
   // Steps nobody has to take show where they can help: beside a tool in use, or while a model is chosen.
   const wantsGuide = pick.setup ? isOpen : isNeeded || pick.isOn || isAsking;
   const guide =
@@ -278,17 +272,18 @@ function choiceHtml(tool, state) {
     model,
     isAsking ? questionHtml(tool, { ...asking, isSending }) : "",
     alertHtml(problems.get(tool.id)),
-    guide && card.note && pick.setup
-      ? `<p class="mt-2 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(card.note)}</p>`
-      : "",
+    guide && card.note && pick.setup ? `<p class="say is-soft">${escapeHtml(card.note)}</p>` : "",
     guide,
   ].join("");
-  const isLit = pick.isOn || isAsking;
-  return `<section aria-label="${escapeHtml(tool.name)}" class="rounded-[5px] border bg-[#0A0A0B] ${isLit ? "border-[#8B5CF6]/60" : "border-[#27272A]"}">
-    <div class="flex items-center">${head}${side}</div>
-    ${more ? `<div class="px-3.5 pb-3.5">${more}</div>` : ""}
+  return `<section aria-label="${escapeHtml(tool.name)}" class="company">
+    <div class="setting-line">${head}${side}</div>
+    ${more}
   </section>`;
 }
+
+// The button for what the user has to do before an AI can be used.
+const setupHtml = (tool, setup, isOpen) =>
+  `<button type="button" data-action="connector-guide" data-id="${escapeHtml(tool.id)}" aria-expanded="${isOpen}" aria-label="${escapeHtml(`${setup}: ${tool.name}`)}" class="btn btn-sm">${isOpen ? "Hide steps" : setup}</button>`;
 
 // One model that can lead. Pressing it is all the user has to do. The one that is being asked about is lit too,
 // as with the ticks.
@@ -298,9 +293,7 @@ function leadRadio(tool, model, { view, asking, sending }) {
   // With the tool switched off it leads nothing, and a press switches it on again.
   const isNow = lead.isChosen && lead.tool === tool.id && lead.model === model.id && tool.on !== false;
   const isOn = isAsked ? asking.id === tool.id && asking.picked === model.id : isNow;
-  return `<button type="button" role="radio" aria-checked="${isOn}" aria-busy="${sending.has("lead")}" aria-label="${escapeHtml(model.name)}" data-action="connector-lead" data-id="${escapeHtml(tool.id)}" data-model="${escapeHtml(model.id)}" class="flex items-center gap-2 rounded-[5px] border px-2.5 py-2 text-left transition-colors ${RING} ${isOn ? "border-[#8B5CF6]/60 bg-[#8B5CF6]/10" : "border-[#27272A] hover:border-[#52525B]"}">
-    <span aria-hidden="true" class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${isOn ? "border-[#8B5CF6]" : "border-[#52525B] bg-[#111113]"}">${isOn ? '<span class="h-2 w-2 rounded-full bg-[#8B5CF6]"></span>' : ""}</span>
-    <span class="min-w-0 text-xs break-words text-[#F4F4F5]">${escapeHtml(model.name)}</span></button>`;
+  return `<button type="button" role="radio" aria-checked="${isOn}" aria-busy="${sending.has("lead")}" aria-label="${escapeHtml(model.name)}" data-action="connector-lead" data-id="${escapeHtml(tool.id)}" data-model="${escapeHtml(model.id)}" class="${PICK}"><span class="mark mark-round" aria-hidden="true"></span><span class="pick-name">${escapeHtml(model.name)}</span></button>`;
 }
 
 // That it is off is no news here: choosing its model switches it on.
@@ -315,14 +308,7 @@ function leaderHtml(tool, state) {
   const isAble = canLeadNow(tool);
   const isAsked = asking?.role === "lead" && asking.id === tool.id;
   const isOpen = opened.has(tool.id);
-  const maker =
-    tool.maker === tool.name
-      ? ""
-      : ` <span class="text-[11px] font-normal text-[#A1A1AA]">${escapeHtml(tool.maker)}</span>`;
-  const side =
-    !isAble && setup
-      ? `<button type="button" data-action="connector-guide" data-id="${escapeHtml(tool.id)}" aria-expanded="${isOpen}" aria-label="${escapeHtml(`${setup}: ${tool.name}`)}" class="${BUTTON} shrink-0">${isOpen ? "Hide steps" : setup}</button>`
-      : "";
+  const side = !isAble && setup ? setupHtml(tool, setup, isOpen) : "";
   const words = isAble
     ? leadWhy(tool)
     : setup === "Install"
@@ -333,20 +319,20 @@ function leaderHtml(tool, state) {
           ? card.text
           : (tool.why ?? "It did not say which models there are.");
   const radios = isAble
-    ? `<div class="mt-2.5 grid grid-cols-2 gap-2">${tool.leadModels.map((model) => leadRadio(tool, model, state)).join("")}</div>`
+    ? `<div class="picks picks-two">${tool.leadModels.map((model) => leadRadio(tool, model, state)).join("")}</div>`
     : "";
   // Beside models that can be chosen the steps are only for who is not signed in after all.
   const guide =
     card.guide && (isAble || isOpen) ? guideHtml({ ...card.guide, isOptional: isAble }, tool.id, state) : "";
-  return `<section aria-label="${escapeHtml(tool.name)}" class="rounded-[5px] border bg-[#0A0A0B] p-3.5 ${isAsked ? "border-[#8B5CF6]/60" : "border-[#27272A]"}">
-    <div class="flex items-center justify-between gap-3">
-      <div class="min-w-0"><h4 class="text-sm font-medium text-[#F4F4F5]">${escapeHtml(tool.name)}${maker}</h4>
-      ${words ? `<p class="mt-0.5 text-xs leading-relaxed break-words text-[#A1A1AA]">${escapeHtml(words)}</p>` : ""}</div>${side}
+  return `<section aria-label="${escapeHtml(tool.name)}" class="company">
+    <div class="setting-line">
+      <div class="is-wide"><h4 class="company-label">${nameHtml(tool)}</h4>
+      ${words ? `<p class="setting-text">${escapeHtml(words)}</p>` : ""}</div>${side}
     </div>
     ${radios}
     ${isAsked ? jobQuestionHtml("lead", state) + alertHtml(problems.get("lead")) : ""}
     ${alertHtml(problems.get(tool.id))}
-    ${guide && !isAble && card.note ? `<p class="mt-2 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(card.note)}</p>` : ""}
+    ${guide && !isAble && card.note ? `<p class="say is-soft">${escapeHtml(card.note)}</p>` : ""}
     ${guide}
   </section>`;
 }
@@ -357,14 +343,14 @@ function chooseLeadHtml(state) {
   const able = view.tools
     .filter(canEverLead)
     .toSorted((a, b) => Number(canLeadNow(b)) - Number(canLeadNow(a)));
-  return `<p class="text-xs leading-relaxed text-[#A1A1AA]">The app works with your own accounts. You sign in inside each company's own tool: never type a password or a key in here.</p>
+  return `<p class="say is-soft">The app works with your own accounts. You sign in inside each company's own tool: never type a password or a key in here.</p>
     ${alertHtml(loadProblem)}
-    <h3 id="connect-lead" class="mt-4 text-sm font-medium text-[#F4F4F5]">Who leads?</h3>
-    <p role="status" class="mt-0.5 mb-2 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(sending.has("lead") ? ONE_MOMENT : leadText(view))}</p>
+    <h3 id="connect-lead" class="part-title is-large mb-0!">Who leads?</h3>
+    <p role="status" class="setting-text">${escapeHtml(sending.has("lead") ? ONE_MOMENT : leadText(view))}</p>
     ${asking?.role === "lead" ? "" : alertHtml(problems.get("lead"))}
-    <div role="radiogroup" aria-labelledby="connect-lead" class="space-y-2">${able.map((tool) => leaderHtml(tool, state)).join("")}</div>
-    <p class="mt-3 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(ONE_IS_ENOUGH)}
-      <button type="button" data-action="settings-page" data-page="connectors" class="text-[#A78BFA] underline ${RING}">Open those settings</button></p>`;
+    <div role="radiogroup" aria-labelledby="connect-lead" class="rows companies">${able.map((tool) => leaderHtml(tool, state)).join("")}</div>
+    <p class="small-print">${escapeHtml(ONE_IS_ENOUGH)}
+      <button type="button" data-action="settings-page" data-page="connectors" class="link">Open those settings</button></p>`;
 }
 
 // The window "Connect your AI": who leads. A server that cannot say gets the list of AIs with their ticks: the
@@ -377,20 +363,19 @@ export function connectHtml(state) {
   const part = (title, tools) =>
     tools.length === 0
       ? ""
-      : `<h3 class="mt-4 mb-2 text-xs font-medium text-[#F4F4F5]">${escapeHtml(title)}</h3>
-        <div class="space-y-2">${tools.map((tool) => choiceHtml(tool, state)).join("")}</div>`;
-  return `<p class="text-xs leading-relaxed text-[#A1A1AA]">Tick the AIs that may work for you. Changes are saved at once and count for new steps. You sign in inside each company's own tool: never type a password or a key in here.</p>
+      : `${heading(title)}<div class="rows companies">${tools.map((tool) => choiceHtml(tool, state)).join("")}</div>`;
+  return `<p class="say is-soft">Tick the AIs that may work for you. Changes are saved at once and count for new steps. You sign in inside each company's own tool: never type a password or a key in here.</p>
     ${alertHtml(loadProblem)}
     ${needed ? part("Leads the work", [needed]) : ""}
     ${part("Extra builders, if you like", extras)}`;
 }
 
-export function connectFootHtml({ view, isLooking }) {
+export function connectFootHtml({ view, isLooking, asking }) {
   const { open, isYours, text } = gate(view);
   const isBusy = isLooking || view?.isChecking;
-  return `<p role="status" class="min-w-0 flex-1 basis-48 text-xs leading-relaxed ${isYours ? "text-[#FBBF24]" : "text-[#A1A1AA]"}">${escapeHtml(text)}</p>
+  return `<p role="status" class="foot-note ${isYours ? "text-amber!" : ""}">${escapeHtml(text)}</p>
     <button type="button" data-action="connectors-check" ${isBusy ? "disabled" : ""} class="${BUTTON}">${isBusy ? "Looking..." : "Check again"}</button>
-    <button type="button" data-action="close-modals" class="${open ? MAIN_BUTTON : BUTTON}">${open ? "Start building" : "Not now"}</button>`;
+    <button type="button" data-action="close-modals" class="${open && !asking ? MAIN_BUTTON : BUTTON}">${open ? "Start building" : "Not now"}</button>`; // an open question has the main button
 }
 
 const CONNECT_SEEN = "tessera-connect-seen";

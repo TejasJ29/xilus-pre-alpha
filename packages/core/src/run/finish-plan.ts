@@ -15,8 +15,10 @@ import {
   listPlansWithOpenMerge,
   openPlanMerge,
   planEnd,
+  planLogId,
   planMergeFailure,
   recordPlanCheckFailed,
+  recordPlanCheckPaused,
   recordPlanCheckStarted,
   recordPlanDropped,
   recordPlanMerged,
@@ -28,8 +30,13 @@ import {
   type PlanEnd,
 } from "../storage/plan-final.ts";
 import { getPlan, type Plan } from "../storage/plans.ts";
+import { MAX_RESUMES, recordResumed, resumesInARow } from "../storage/resume.ts";
+import { listPlansWithRepeat, repairCount, resetRepairs, savePlanned } from "../storage/repairs.ts";
+import { ruleFor } from "./reasons.ts";
+import { MAX_SAME_CAUSE, type RepairOptions } from "./repair.ts";
 import { insertTask, listPlanTasks, planCollected, type Collected } from "../storage/tasks.ts";
 import { stopJob, type BuildControl } from "./build-task.ts";
+import { addedCheck } from "./basic-check.ts";
 import { checkPlan, waysOut } from "./check-plan.ts";
 import { hasCheckScript } from "./check-scripts.ts";
 import { NO_CHECK_SCRIPT } from "./check-steps.ts";
@@ -139,11 +146,14 @@ export type PlanFinisher = {
   // The same for all paused checks, after the user pressed Continue.
   continueAll: () => { goingOn: string[]; cannot: CannotGoOn[] };
   undo: Pick<PlanUndo, "check" | "stopCheck" | "undo" | "running">;
+  // Call once at startup: checks that were cut off run again. `held`: cut off too often.
+  resume: () => { goingOn: number; held: number };
   stopRunning: () => Promise<void>; // refuses everything from then on
 };
 
 export type FinisherConfig = {
   checks?: ChecksConfig;
+  repair?: RepairOptions; // set: a check that could not run is tried again by itself
   emptyHooksDir?: string;
   agentPlaces: Places;
   gatePlaces: Places;
@@ -178,6 +188,7 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
   const pausedChecks = new Set<string>(); // the plans whose checks go on by themselves
   const undo = createPlanUndo(db, config);
   const refusals = new Map<string, string>(); // why such a check could not go on, by plan
+  const repeats = new Map<string, ReturnType<typeof setTimeout>>(); // checks about to run again, by plan
   let closed = false;
 
   const repoOf = ({ projectDir }: Plan): PlanRepo => ({ projectDir, emptyHooksDir: config.emptyHooksDir });
@@ -287,7 +298,10 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
     return true;
   }
 
-  function check(planId: string): CheckPlanResult {
+  function check(planId: string, { byApp = false } = {}): CheckPlanResult {
+    clearTimeout(repeats.get(planId));
+    repeats.delete(planId);
+    if (!byApp) resetRepairs(db, planLogId(planId));
     return act(planId, "the plan could not be checked", (open): CheckPlanResult => {
       const { plan, repo, collected } = open;
       const project = projectHead(repo.projectDir, repo.emptyHooksDir);
@@ -309,7 +323,9 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
       const planBranchName = collected.branch;
       const moved = movedReason(planBranchName, readBranch(repo, planBranchName), collected.commit);
       if (moved !== null) return refused(moved);
-      if (!hasCheckScript(repo, target.tip)) return refused(NO_CHECK_SCRIPT);
+      // Main need not have one when the plan brings it: the one the app itself added.
+      if (!hasCheckScript(repo, target.tip) && addedCheck(db, planId) === null)
+        return refused(NO_CHECK_SCRIPT);
 
       const facts = { mainTip: target.tip, planTip: collected.commit, branch: target.branch };
       const sides = { tip: target.tip, commit: collected.commit, ownFiles: ownFiles(db, repo, planId) };
@@ -331,6 +347,28 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
     });
   }
 
+  // A check that could not run says nothing about the plan, so it runs again by itself, twice at most.
+  function repeatLater(planId: string): void {
+    const last = latestPlanCheck(db, planId);
+    if (!config.repair || last?.failure === null || last === null || planEnd(db, planId) !== null) return;
+    const { cause, how } = ruleFor(last.failure.reason);
+    if (how !== "recheck") return;
+    const { same } = repairCount(db, planLogId(planId), cause);
+    if (same >= MAX_SAME_CAUSE) return;
+    const wait = config.repair.waitsMs[Math.min(same, config.repair.waitsMs.length - 1)] ?? 0;
+    savePlanned(db, planLogId(planId), { cause, how, at: Date.now() + wait, look: false });
+    repeatIn(planId, wait);
+  }
+
+  function repeatIn(planId: string, ms: number): void {
+    const timer = setTimeout(() => {
+      repeats.delete(planId);
+      if (!closed) check(planId, { byApp: true });
+    }, ms);
+    timer.unref();
+    repeats.set(planId, timer);
+  }
+
   function startCheck(
     plan: Plan,
     repo: PlanRepo,
@@ -348,6 +386,7 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
       .finally(() => {
         running.delete(plan.id);
         refusals.delete(plan.id);
+        if (!closed) repeatLater(plan.id);
         if (closed || !isPaused(plan.id)) return;
         pausedChecks.add(plan.id);
         config.onPaused();
@@ -381,6 +420,12 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
   function stopCheck(planId: string): StopCheckResult {
     if (closed) return refused(SHUTTING_DOWN);
     if (getPlan(db, planId) === null) return { ok: false, kind: "not_found" };
+    if (repeats.has(planId)) {
+      clearTimeout(repeats.get(planId));
+      repeats.delete(planId);
+      resetRepairs(db, planLogId(planId));
+      return { ok: true };
+    }
     const job = running.get(planId);
     if (job === undefined) {
       const last = latestPlanCheck(db, planId);
@@ -713,6 +758,9 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
       now = { state: job.control.phase === "reviewing" ? "reviewing" : "checking", candidate };
     } else if (!work.ok) now = { state: "not_finished", reason: work.reason };
     else now = checkedView(planId, repo, target, work.collected);
+    if (repeats.has(planId) && now.state === "failed") {
+      now = { ...now, state: "checking", reason: null };
+    }
 
     // A candidate is only shown with the main it was made from; otherwise the list is an outlook.
     const candidate = now.candidate ?? null;
@@ -752,14 +800,56 @@ export function createPlanFinisher(db: Database, config: FinisherConfig): PlanFi
     return inMain;
   }
 
+  // A check without an end in the log was cut off. One that waits for the allowance goes on after it.
+  function resume(): { goingOn: number; held: number } {
+    const count = { goingOn: 0, held: 0 };
+    for (const planId of listPlansWithOpenCheck(db)) {
+      try {
+        if (isPaused(planId)) {
+          pausedChecks.add(planId);
+          continue;
+        }
+        const last = latestPlanCheck(db, planId);
+        if (last === null || running.has(planId) || openPlanMerge(db, planId) !== null) continue;
+        const key = `${planLogId(planId)}:${last.mainTip}:${last.planTip}`;
+        if (resumesInARow(db, key) >= MAX_RESUMES) {
+          count.held += 1;
+          continue;
+        }
+        recordResumed(db, key);
+        // During a pause it cannot run: then it waits like a paused one.
+        const pause = config.pauseNow();
+        if (pause !== null) {
+          recordPlanCheckPaused(db, planId, pause);
+          pausedChecks.add(planId);
+        } else if (check(planId).ok) count.goingOn += 1;
+      } catch (err) {
+        console.error(`could not check plan ${planId} again: ${shortReason(err)}`);
+      }
+    }
+    // A repeat that was planned and did not happen before the app closed.
+    for (const planId of listPlansWithRepeat(db)) {
+      if (!running.has(planId) && planEnd(db, planId) === null)
+        repeatIn(planId, config.repair?.waitsMs[0] ?? 0);
+    }
+    count.goingOn += undo.resume();
+    return count;
+  }
+
   async function stopRunning(): Promise<void> {
     closed = true;
     pausedChecks.clear();
+    for (const timer of repeats.values()) clearTimeout(timer);
+    repeats.clear();
     const jobs = [...running.values()];
     for (const { control } of jobs) stopJob(control);
     // Each one settles, at the latest a grace time after the stop (see run-agent.ts).
     await Promise.all([...jobs.map((job) => job.done), undo.stopRunning()]);
   }
 
-  return { check, stopCheck, merge, fix, drop, view, recover, goOnByItself, continueAll, undo, stopRunning };
+  return {
+    ...{ check, stopCheck, merge, fix, drop, view, recover, goOnByItself, continueAll, undo },
+    resume,
+    stopRunning,
+  };
 }

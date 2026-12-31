@@ -37,7 +37,7 @@ export function WorkLink({ item }: { item: WorkItem }) {
 
 function YourWork() {
   const { state } = useStudio();
-  const items = workList(state.chats, state.runs, state.talks);
+  const items = workList(state.chats, state.runs, state.talks).filter(({ isArchived }) => !isArchived);
   return (
     <section className="your-work" aria-labelledby="your-work">
       <h2 id="your-work" className="section-title">

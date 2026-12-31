@@ -942,7 +942,7 @@ describe("plans across restarts and shutdown", () => {
     expect(failPlansLeftRunning(db)).toEqual([]);
   });
 
-  test("stopRunning stops a running lead, waits for its plan to fail, then refuses new runs", async () => {
+  test("stopRunning stops a running lead, leaves its plan for the next start, then refuses new runs", async () => {
     const db = openDatabase(":memory:");
     const lead = createLeadRunner(db, { projectDir: dir, model: "haiku", agents }, process.execPath, {
       prefixArgs: [fake, "--fixture", join(fixtures, "secret.jsonl"), "--hang"],
@@ -955,7 +955,7 @@ describe("plans across restarts and shutdown", () => {
 
     await lead.stopRunning();
     expect(lead.running()).toEqual([]);
-    expect(getPlan(db, planId)).toMatchObject({ status: "failed", error: "the lead agent was stopped" });
+    expect(getPlan(db, planId)).toMatchObject({ status: "planning", error: null });
     await done; // already settled
     expect(() => lead.start("Another", "web-dev")).toThrow(/shutting down/);
     await lead.stopRunning(); // nothing running: returns at once
@@ -1281,6 +1281,8 @@ describe("POST /api/plans/:id/start", () => {
         role: "builder",
         assignedAgent: "claude-sonnet",
         agentProblem: null,
+        size: null,
+        chosenByUser: false,
         agentChange: null,
         allowedFiles: task(1).allowed_files,
         status: "todo",
@@ -1289,6 +1291,10 @@ describe("POST /api/plans/:id/start", () => {
         blockedReason: null,
         secrets: null,
         paused: null,
+        cutOff: null,
+        repairing: null,
+        needs: null,
+        triedAgain: null,
         retryWaiting: false,
         review: null,
         failedReviews: 0,
@@ -1308,6 +1314,8 @@ describe("POST /api/plans/:id/start", () => {
         role: "builder",
         assignedAgent: "claude-sonnet",
         agentProblem: null,
+        size: null,
+        chosenByUser: false,
         agentChange: null,
         allowedFiles: task(2).allowed_files,
         status: "todo",
@@ -1316,6 +1324,10 @@ describe("POST /api/plans/:id/start", () => {
         blockedReason: null,
         secrets: null,
         paused: null,
+        cutOff: null,
+        repairing: null,
+        needs: null,
+        triedAgain: null,
         retryWaiting: false,
         review: null,
         failedReviews: 0,

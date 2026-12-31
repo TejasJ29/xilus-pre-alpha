@@ -111,6 +111,17 @@ describe("the agents in the lead's prompt", () => {
     );
   });
 
+  it("asks for steps that run side by side, and names the companies only when there are several", async () => {
+    const alone = await promptFor();
+    expect(alone).toContain(
+      "Add a dependency only when a task has to read or build on what the other one makes",
+    );
+    expect(alone).not.toContain("different companies");
+    const text = await promptFor([claudeAdapter, madeUpAdapter()]);
+    expect(line(text, "  claude: ")).toBe('  claude: "claude-opus" or "claude-sonnet" or "claude-haiku"');
+    expect(line(text, "  scribble: ")).toBe('  scribble: "scribe"');
+  });
+
   it("keeps GitHub work away from agents", () => {
     expect(buildPlanPrompt("g", listBuildRoles("custom"))).toContain(
       "Agents never push, merge or open pull requests: the app does that",

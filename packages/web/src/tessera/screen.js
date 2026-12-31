@@ -4,55 +4,14 @@
 // It builds HTML as text. Everything that comes from the server (goals, agent output, file names) is
 // untrusted and must go through escapeHtml. The page's Content-Security-Policy also blocks inline
 // scripts and inline styles, so styles are written as data-style and set by applyStyles.
-import {
-  ArrowUpRight,
-  BarChart3,
-  Activity,
-  ArrowDown,
-  ArrowUp,
-  Check,
-  Copy,
-  FileText,
-  Square,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Command,
-  CornerDownLeft,
-  Cpu,
-  createIcons,
-  Eye,
-  FolderGit2,
-  GitBranch,
-  Globe,
-  Layers,
-  ListChecks,
-  Loader2,
-  Maximize2,
-  MessageSquare,
-  Plus,
-  Search,
-  Shield,
-  ShieldAlert,
-  Plug,
-  SlidersHorizontal,
-  Smartphone,
-  Terminal,
-  Wrench,
-  X,
-  XCircle,
-  ZoomIn,
-  ZoomOut,
-} from "lucide";
-import { openOtherPage, STUDIO } from "../other-page.ts";
-import { readSaved, writeSaved } from "../studio/lib/saved.ts";
+import { goToOtherPage, openOtherPage, STUDIO } from "../other-page.ts";
 import { usageHtml } from "./usage-view.js";
 import { usageCards } from "./usage.ts";
-import { loadToken, OLD_LINK_TEXT } from "../token.ts";
-import { agentsText, settingFrom, slotsText, upToText } from "./agents-at-once.ts";
+import { loadToken, OLD_LINK_TEXT, reloadOnNewLink } from "../token.ts";
+import { readSaved, readTab, writeSaved, writeTab } from "../studio/lib/saved.ts";
+import { createDrafts } from "./drafts.ts";
+import { agentsText, settingFrom, upToText } from "./agents-at-once.ts";
+import { settingRow } from "./panel-parts.js";
 import { agentsHtml } from "./agents-at-once-view.js";
 import {
   barOf,
@@ -65,6 +24,7 @@ import {
 } from "./allowance.ts";
 import { barHtml, continuePanel, goOnPanel, limitsHtml, lostBarHtml } from "./allowance-view.js";
 import { createApi, followEvents } from "./api.ts";
+import { createBoxList } from "./box-list.js";
 import {
   chatItems,
   chatState,
@@ -74,7 +34,21 @@ import {
   withPending,
   runsWithoutChat,
 } from "./chat.ts";
+import { createDiffView } from "./diff-view.js";
+import { applyIcons, applyStyles, draw } from "./draw.js";
+import { drawBoard, emptyBoardHtml, showStep } from "./board.js";
+import { changeZoom, drawCanvas, focusNode, showNode } from "./canvas.js";
+import { fillMosaic, homeHtml } from "./home.js";
+import { officeSummary } from "./office.js";
+import { createOffice } from "./office-page.js";
+import { createDecisions } from "./decisions-view.js";
+import { createStepLog } from "./step-log-view.js";
+import { createReport } from "./job-report-view.js";
+import { guessText } from "./job-report.ts";
+import { isMac, sidebarGroups, sidebarHtml } from "./sidebar.js";
+import { chatCommands, chatMarks, setupChatMenu } from "./chat-menu.js";
 import { createProjectList } from "./projects-view.js";
+import { createGithubPart } from "./github-view.js";
 import { createConnectors } from "./connectors-view.js";
 import {
   copyFrom,
@@ -91,32 +65,21 @@ import { createJustChat } from "./just-chat.js";
 import { joinDrafts } from "./just-chat.ts";
 import { notSecretBody } from "./not-secret.ts";
 import { notSecretPanel } from "./not-secret-panel.js";
-import { connectionNote, focusKey, notAskedText, refusalText, replyWarning } from "./page-logic.ts";
 import {
-  CANVAS_ORIGIN_X,
-  CANVAS_ORIGIN_Y,
-  COL_GAP,
-  escapeHtml,
-  getNodePosition,
-  initPixelGrid,
-  isActiveState,
-  isReducedMotion,
-  NODE_HEIGHT,
-  NODE_WIDTH,
-  renderDissolveGrid,
-  renderPixelLoader,
-  renderPixelMascot,
-  renderPixelProgressBar,
-  renderStateBadge,
-  renderTesseraLogo,
-  ROW_GAP,
-  setReducedMotion,
-  STATE_META,
-  syncPixelWaveCanvases,
-} from "./design.js";
+  connectionNote,
+  focusKey,
+  notAskedText,
+  pickedUpText,
+  refusalText,
+  replyWarning,
+} from "./page-logic.ts";
+import { escapeHtml, isActiveState, isReducedMotion, renderPixelLoader, setReducedMotion } from "./design.js";
 import { acceptedBy, checksChanged, checksOfStep, finalSteps } from "./final-steps.ts";
-import { runFromPlan, shortTitle, summaryState, timeAgo } from "./runs.ts";
+import { callHtml, countHtml } from "./step-parts.js";
+import { signOf, tileSign } from "./tiles.js";
+import { headingOf, runFromPlan, shortTitle, summaryState, timeAgo } from "./runs.ts";
 import { openTeamPicker } from "./team/picker.js";
+import { saveTeam } from "./team/saved-teams.ts";
 import { activeMembers, teamResult } from "./team/team.ts";
 import {
   answersHtml,
@@ -127,8 +90,10 @@ import {
   list,
   MAIN_BUTTON,
   pre,
+  say,
   warning,
 } from "./panel-parts.js";
+import { chooseLook, chosenLook, followLook, LOOKS } from "./look.ts";
 import { approvalText } from "./plan-edit.ts";
 import { createGiveWindow } from "./give-window.js";
 import { createPlanWindow } from "./plan-window.js";
@@ -136,7 +101,14 @@ import { drawPreview } from "./preview-pane.js";
 import { isPreviewUrl } from "./preview-url.ts";
 import { changeWarnings, mainNews, planAnswers, stepAnswers, strangersText } from "./review-answers.ts";
 import { headline, replyLine, talksOf } from "./messages.ts";
+import { createNotices } from "./notices.js";
+import { keyNames, SHORTCUTS, shortcutOf } from "./keys.ts";
+import { newsOf } from "./news.ts";
+import { createPace, lookAgainIn } from "./pace.ts";
+import { createWaiting, joinWaiting, nextFor, recall } from "./waiting.ts";
+import { aboutHtml } from "./about.js";
 import { TEMPLATE_LOOKS } from "./templates.js";
+import { createWelcome, showOpening } from "./welcome.js";
 import { undoRequest } from "./undo.ts";
 import { undoPanel } from "./undo-panel.js";
 import {
@@ -151,51 +123,9 @@ import {
 } from "./windows.js";
 import "./tessera.css";
 
-const icons = {
-  Activity,
-  ArrowDown,
-  ArrowUp,
-  Check,
-  Copy,
-  FileText,
-  Square,
-  AlertTriangle,
-  ArrowUpRight,
-  BarChart3,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Command,
-  CornerDownLeft,
-  Cpu,
-  Eye,
-  FolderGit2,
-  GitBranch,
-  Globe,
-  Layers,
-  ListChecks,
-  Loader2,
-  Maximize2,
-  MessageSquare,
-  Plus,
-  Search,
-  Shield,
-  ShieldAlert,
-  Plug,
-  SlidersHorizontal,
-  Smartphone,
-  Terminal,
-  Wrench,
-  X,
-  XCircle,
-  ZoomIn,
-  ZoomOut,
-};
-
 const token = loadToken();
 const api = token === null ? null : createApi(token);
+const homeDraft = createDrafts("home");
 
 const appState = {
   runs: [],
@@ -209,19 +139,21 @@ const appState = {
   usage: null, // of every AI in use
   hasUsageFailed: false,
   agentsAtOnce: null, // how many can work at the same time, and why; null: not known
+  autoPick: null, // the app picks the AI for each step; null: not known
   approvalMode: null, // "auto": the Lead accepts finished steps; "manual": the user; null: not known
   limits: null, // what is typed in the settings for the two limits
   isContinuing: false,
-  screen: "home", // "work": a chat and its agents, or only the agents of an earlier run; "talk": just-chat.js
+  usualStep: null, // what a step takes, judged by the last jobs
+  screen: "home", // "work": a chat and its agents, or only the agents of an earlier run; "canvas": canvas.js; "office": office.js; "decisions": decisions-view.js; "talk": just-chat.js
   team: null, // for the next chat, once the user has picked a card
-  promptText: "",
+  promptText: homeDraft.get("new") ?? "",
   homeProblem: null,
   isSubmittingGoal: false,
-  activeRunId: null, // the run on the canvas
+  activeRunId: null, // the run whose steps are shown
   chats: [], // the list for the sidebar
   chat: null, // the open one with all its turns, once it is loaded
   activeChatId: null,
-  drafts: new Map(), // chat id: what is typed there and not sent
+  drafts: createDrafts("chat"), // chat id: what is typed there and not sent
   planModes: new Map(), // chat id: plan mode as the user pressed it
   isHomePlanMode: false, // the same for the next chat
   planDrafts: new Map(), // plan id: the steps as the user is changing them, until they are saved
@@ -229,7 +161,7 @@ const appState = {
   chatProblem: null,
   isSendingChat: false,
   pendingMessage: null, // on its way, and shown already
-  preview: null, // the finished work, shown in place of the canvas (see preview-pane.js)
+  preview: null, // the finished work, shown in place of the steps (see preview-pane.js)
   layout: "both", // what a chat's workspace shows: "chat", "both" or "agents"
   selectedTaskId: null,
   busy: new Set(), // "run/card" of a decision that is on its way, so a second press does nothing
@@ -241,15 +173,31 @@ const appState = {
   settingsOpen: false,
   settingsPage: "general", // or "connectors", or "connect": a window of its own
   reducedMotion: false,
-  canvasFilter: "all",
-  pan: { x: 24, y: 18 },
-  zoom: 0.9,
-  isPanning: false,
-  panStart: { x: 0, y: 0, originX: 0, originY: 0 },
-  dissolvingTaskIds: {},
   toast: null,
   toastTimer: null,
+  toastFor: null, // the news it is about: then it can be opened from there
 };
+
+const isNewsOpen = ({ chatId, runId, taskId }) =>
+  (["work", "canvas"].includes(appState.screen) &&
+    (chatId === null ? runId === appState.activeRunId : chatId === appState.activeChatId)) ||
+  (taskId === null && officePage.isShowing(chatId));
+const notices = createNotices({
+  isOpen: isNewsOpen,
+  show: showNews,
+  say: (text, about = null) => showToast(text, about),
+  settled(isThere) {
+    if (appState.toastFor === null || isThere(appState.toastFor)) return;
+    Object.assign(appState, { toast: null, toastFor: null });
+    renderToast();
+  },
+  redraw() {
+    renderSidebar();
+    renderAllowanceBar();
+    if (appState.settingsOpen) showModals();
+    paint();
+  },
+});
 
 const projects = createProjectList({
   api,
@@ -257,11 +205,46 @@ const projects = createProjectList({
     renderSidebar();
     paint();
   },
+  onLook: () => void github.look(),
   onChosen(name) {
+    github.forget();
+    void github.look();
+    boxList.forget();
     appState.project = { name };
     showToast(`New chats work on ${name} now.`);
     renderAll();
   },
+});
+const github = createGithubPart({
+  api,
+  openWindow: (panel) => openPanel(panel),
+  redraw() {
+    renderSidebar();
+    paint();
+  },
+  redrawWindow: () => showModals(),
+  current: () => appState.panel,
+  onChanged: () => void refresh(),
+});
+const decisions = createDecisions({
+  api,
+  redraw: () => appState.screen === "decisions" && renderDecisions(),
+  goTo: showDecided,
+  openWindow: (panel) => openPanel(panel),
+  redrawWindow: () => showModals(),
+  current: () => appState.panel,
+});
+const stepLog = createStepLog({
+  api,
+  openWindow: (panel) => openPanel(panel),
+  redrawWindow: () => showModals(),
+  current: () => appState.panel,
+});
+const report = createReport({
+  api,
+  openWindow: (panel) => openPanel(panel),
+  redrawWindow: () => showModals(),
+  current: () => appState.panel,
 });
 const connectors = createConnectors({
   api,
@@ -293,7 +276,43 @@ const composer = createComposer({
     else if (document.getElementById("chat-input") !== null) updateSend(isChatLocked());
   },
 });
-const isChatLocked = () => appState.screen === "work" && (appState.isSendingChat || appState.chat === null);
+// The list above that box, after a "/" or an "@".
+const boxList = createBoxList({
+  api,
+  toast: showToast,
+  state: boxState,
+  // Of the project the message is about. The AI of the plain chat reads no files, so there are none to name.
+  filesPath() {
+    if (api === null || appState.screen === "talk") return null;
+    return `/api/projects/files${appState.screen === "home" ? "" : `?chat=${appState.activeChatId}`}`;
+  },
+  run: (action, id) => ACTIONS.get(action)({ dataset: { id } }),
+});
+function boxState() {
+  const isHome = appState.screen === "home";
+  const isTalk = appState.screen === "talk";
+  const stop = document.getElementById("chat-stop");
+  const work = isHome || isTalk || appState.chat === null ? [] : chatItems(appState.chat, appState.runs);
+  const canPreview = ({ card }) => card?.buttons.some(({ op }) => op === "open-preview");
+  return {
+    place: isHome ? "home" : isTalk ? "talk" : "lead",
+    isPlanMode: isHome ? appState.isHomePlanMode : planModeNow(),
+    isAnswering: stop !== null && !stop.classList.contains("hidden"),
+    canPickTeam: appState.templates.length > 0,
+    hasTalk: justChat.openId() !== null,
+    previewOf: work.findLast(canPreview)?.card.planId ?? null,
+  };
+}
+
+// The box of the first page: kept, so that a reload does not lose what was typed.
+function setPrompt(text) {
+  appState.promptText = text;
+  homeDraft.set("new", text);
+}
+// A message that is on its way counts as being answered: what is written meanwhile can wait for that.
+const isOnItsWay = () => (appState.pendingMessage?.chatId ?? null) === appState.activeChatId;
+const isChatLocked = () =>
+  appState.screen === "work" && ((appState.isSendingChat && !isOnItsWay()) || appState.chat === null);
 
 const findRun = (id) => appState.runs.find((r) => r.id === id);
 const getActiveRun = () => findRun(appState.activeRunId);
@@ -307,16 +326,9 @@ const agentsWhy = () =>
 const countActive = () =>
   appState.runs.flatMap((r) => r.tasks).filter((t) => t.kind === "task" && isActiveState(t.state)).length;
 
-// Open until the user closes it; the browser remembers it.
+// Closed it is one line; the browser remembers what the user chose.
 const USAGE_OPEN = "tessera-usage-open";
-const isUsageOpen = () => readSaved(USAGE_OPEN) !== "no";
-
-function applyStyles(root) {
-  for (const el of root.querySelectorAll("[data-style]")) {
-    el.style.cssText = el.dataset.style;
-    el.removeAttribute("data-style");
-  }
-}
+const isUsageOpen = () => readSaved(USAGE_OPEN) === "yes";
 
 const CONTROLS = "button, a[href], input, select, textarea, summary, [tabindex]";
 
@@ -329,6 +341,7 @@ function rememberFocus(root) {
   const same = () => [...root.querySelectorAll(CONTROLS)].filter((other) => focusKey(other) === key);
   const at = same().indexOf(el);
   const { selectionStart, selectionEnd, selectionDirection } = el;
+  const step = el.closest(".step");
   return () => {
     const next = el.isConnected ? el : same().at(at);
     if (next !== undefined && !next.disabled) {
@@ -339,6 +352,7 @@ function rememberFocus(root) {
       return;
     }
     // It is gone or switched off: stay close by.
+    if (step?.isConnected) return step.querySelector(".step-title").focus({ preventScroll: true });
     const near = root.querySelector('[role="dialog"]') ?? root;
     if (!near.hasAttribute("tabindex")) near.tabIndex = -1;
     near.focus({ preventScroll: true });
@@ -354,18 +368,19 @@ function keepFocus(mountId, draw) {
 // After every change of the page: styles and icons for what is new.
 function paint() {
   applyStyles(document);
-  createIcons({ icons });
+  applyIcons(document);
   if (api !== null) drawPictures(api);
 }
 
+// Only said when something is wrong: that all is well needs no light.
 function renderConnection() {
-  const [label, dot] = {
-    connected: ["Live", "bg-[#22C55E]"],
-    reconnecting: ["Reconnecting", "bg-[#F59E0B] animate-pulse"],
-    rejected: ["Old link", "bg-[#EF4444]"],
+  const [label, tone] = {
+    connected: ["Connected", "sr-only"],
+    reconnecting: ["Reconnecting", "text-amber"],
+    rejected: ["Old link", "text-rose"],
   }[appState.connection];
   const hint = appState.connection === "rejected" ? OLD_LINK_TEXT : "";
-  return `<span role="status" title="${escapeHtml(hint)}" class="inline-flex items-center gap-2 rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#E4E4E7]"><span class="h-2 w-2 ${dot}"></span>${label}</span>`;
+  return `<span data-key="connection" role="status" title="${escapeHtml(hint)}" class="px-2 text-xs ${tone}">${label}</span>`;
 }
 
 const APPROVAL_CHOICES = [
@@ -377,9 +392,9 @@ function renderApprovalSwitch() {
   if (appState.approvalMode === null) return "";
   const buttons = APPROVAL_CHOICES.map(
     ([mode, label, title]) =>
-      `<button type="button" data-action="set-approval" data-mode="${mode}" aria-pressed="${appState.approvalMode === mode}" title="${title} The last OK into your project is always yours." class="rounded-[4px] px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${appState.approvalMode === mode ? "bg-[#8B5CF6] text-white" : "text-[#A1A1AA] hover:text-[#F4F4F5]"}">${label}</button>`,
+      `<button type="button" data-action="set-approval" data-mode="${mode}" aria-pressed="${appState.approvalMode === mode}" title="${title} The last OK into your project is always yours.">${label}</button>`,
   );
-  return `<div role="group" aria-label="Who approves finished steps" class="flex items-center rounded-[5px] border border-[#1F1F23] bg-[#111113] p-0.5"><span class="px-1.5 text-[11px] text-[#A1A1AA]">Approve</span>${buttons.join("")}</div>`;
+  return `<div role="group" aria-label="Who approves finished steps" class="seg">${buttons.join("")}</div>`;
 }
 
 async function setApproval(mode) {
@@ -391,6 +406,13 @@ async function setApproval(mode) {
   void refresh();
 }
 
+async function toggleAutoPick() {
+  const reply = await api.send("PUT", "/api/auto-pick", { on: !appState.autoPick });
+  if (reply.ok) appState.autoPick = reply.data.on;
+  else showToast(`That did not work: ${refusalText(reply)}`);
+  showModals();
+}
+
 async function setAgentsAtOnce(agents) {
   const reply = await api.send("PUT", "/api/agents-at-once", { agents });
   if (reply.ok) appState.agentsAtOnce = reply.data;
@@ -399,196 +421,73 @@ async function setAgentsAtOnce(agents) {
   void refresh();
 }
 
-function renderMessage(mount, title, text) {
-  mount.innerHTML = `
-    <div class="flex h-full items-center justify-center px-6">
-      <div role="alert" class="max-w-md rounded-[6px] border border-[#EF4444]/35 bg-[#111113] p-6">
-        <h2 class="text-sm font-medium text-[#F4F4F5]">${escapeHtml(title)}</h2>
-        <p class="mt-1 text-xs leading-relaxed text-[#A1A1AA]">${escapeHtml(text)}</p>
-      </div>
-    </div>`;
-}
-
 function renderSidebar() {
   keepFocus("sidebar-mount", drawSidebar);
 }
 
+let shownInSidebar = null;
 function drawSidebar() {
   const mount = document.getElementById("sidebar-mount");
-  const activeSlotCount = countActive();
-  // Drawing it anew must not send the list back to its top.
-  const listTop = document.getElementById("sidebar-list")?.scrollTop ?? 0;
-  const usageTop = document.getElementById("usage-list")?.scrollTop ?? 0;
-  const projectsTop = document.getElementById("project-list")?.scrollTop ?? 0;
-  document.getElementById("sidebar-splitter").classList.toggle("hidden", appState.sidebarCollapsed);
-  if (appState.sidebarCollapsed) mount.style.width = "";
+  const isFolded = appState.sidebarCollapsed;
+  document.getElementById("sidebar-splitter").classList.toggle("hidden", isFolded);
+  if (isFolded) mount.style.width = "";
   else drawPane("sidebar");
-
-  if (appState.sidebarCollapsed) {
-    mount.innerHTML = `
-      <aside class="flex h-full w-14 flex-col items-center justify-between border-r border-[#1F1F23] bg-[#060607] py-3">
-        <div class="flex flex-col items-center gap-3">
-          <button type="button" data-action="toggle-sidebar" class="flex h-8 w-8 items-center justify-center rounded-[5px] border border-[#1F1F23] bg-[#111113] text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]" title="Expand sidebar" aria-label="Expand sidebar">
-            <i data-lucide="chevron-right" class="h-4 w-4"></i>
-          </button>
-          <button type="button" data-action="nav-home" class="flex h-8 w-8 items-center justify-center rounded-[5px] border ${appState.screen === "home" ? "border-[#8B5CF6]/50 bg-[#8B5CF6]/15 text-[#A78BFA]" : "border-transparent text-[#A1A1AA] hover:bg-[#111113] hover:text-[#F4F4F5]"}" title="New chat" aria-label="New chat">
-            <i data-lucide="plus" class="h-4 w-4"></i>
-          </button>
-          <button type="button" data-action="nav-canvas" class="relative flex h-8 w-8 items-center justify-center rounded-[5px] border ${appState.screen === "work" ? "border-[#8B5CF6]/50 bg-[#8B5CF6]/15 text-[#A78BFA]" : "border-transparent text-[#A1A1AA] hover:bg-[#111113] hover:text-[#F4F4F5]"}" title="Workspace" aria-label="Workspace">
-            <i data-lucide="layers" class="h-4 w-4"></i>
-            ${activeSlotCount > 0 ? '<span class="absolute top-1 right-1 h-1.5 w-1.5 bg-[#8B5CF6]"></span>' : ""}
-          </button>
-        </div>
-        <button type="button" data-action="open-settings" class="flex h-8 w-8 items-center justify-center rounded-[5px] text-[#A1A1AA] hover:bg-[#111113] hover:text-[#F4F4F5]" title="Settings" aria-label="Settings">
-          <i data-lucide="sliders-horizontal" class="h-4 w-4"></i>
-        </button>
-      </aside>
-    `;
-    return;
-  }
-
-  // Said only where it is not the project new chats are about.
-  const elsewhere = (name) => (name && name !== appState.project.name ? name : null);
-  const entry = ({ action, id, isSelected, title, badge, when, note, project }) => `
-    <button type="button" data-action="${action}" data-id="${escapeHtml(id)}" ${isSelected ? 'aria-current="true"' : ""} class="flex w-full flex-col gap-1.5 rounded-[5px] border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${isSelected ? "border-[#8B5CF6]/50 bg-[#111113]" : "border-[#1F1F23]/80 bg-[#0A0A0B] hover:border-[#27272A] hover:bg-[#111113]"}">
-      <div class="w-full truncate text-xs font-medium text-[#F4F4F5]">${escapeHtml(title)}</div>
-      ${project ? `<div class="w-full truncate font-mono text-[10px] text-[#A1A1AA]">${escapeHtml(project)}</div>` : ""}
-      <div class="flex w-full items-center justify-between gap-2">
-        ${badge}
-        <span class="shrink-0 font-mono text-[10px] text-[#71717A]">${escapeHtml(note || when)}</span>
-      </div>
-    </button>`;
-  const liveNote = (run) => {
-    const count = run?.tasks.filter((t) => t.kind === "task" && isActiveState(t.state)).length ?? 0;
-    return count > 0 ? `${count} live` : "";
-  };
   const isWork = appState.screen === "work";
-
-  const chatCards =
-    appState.chats.length === 0
-      ? `<div class="rounded-[5px] border border-dashed border-[#1F1F23] px-3 py-4 text-center">
-        <p class="text-xs text-[#71717A]">No chats yet.</p>
-        <button type="button" data-action="nav-home" class="mt-2 text-xs text-[#A78BFA] hover:underline">Start a chat</button>
-      </div>`
-      : appState.chats
-          .map((chat) => {
-            const state = chatState(chat, appState.runs);
-            return entry({
-              action: "select-chat",
-              id: chat.id,
-              isSelected: isWork && chat.id === appState.activeChatId,
-              title: shortTitle(chat.title),
-              badge:
-                state === null
-                  ? '<span class="inline-flex items-center gap-1.5 rounded-[4px] border border-[#27272A] bg-[#18181B] px-1.5 py-0.5 text-[11px] leading-none font-medium text-[#A1A1AA]"><i data-lucide="message-square" class="h-3 w-3"></i>Talking</span>'
-                  : renderStateBadge(state, true),
-              when: timeAgo(chat.createdAt),
-              note: liveNote(findRun(currentPlanId(chat.planIds, appState.runs))),
-              project: elsewhere(chat.project),
-            });
-          })
-          .join("");
-  const talks = justChat.list();
-  const talkCards = talks
-    .map((talk) =>
-      entry({
-        action: "talk-open",
-        id: talk.id,
-        isSelected: appState.screen === "talk" && talk.id === justChat.openId(),
-        title: shortTitle(talk.title),
-        badge: '<span class="text-[11px] leading-none text-[#71717A]">Only talk</span>',
-        when: timeAgo(talk.createdAt),
-      }),
-    )
-    .join("");
-  const oldRuns = runsWithoutChat(appState.chats, appState.runs);
-  const oldRunCards = oldRuns
-    .map((run) =>
-      entry({
-        action: "select-run",
-        id: run.id,
-        isSelected: isWork && appState.activeChatId === null && run.id === appState.activeRunId,
-        title: run.title,
-        badge: renderStateBadge(summaryState(run), true),
-        when: run.createdAt,
-        note: liveNote(run),
-        project: elsewhere(run.plan.project),
-      }),
-    )
-    .join("");
-
-  mount.innerHTML = `
-    <aside class="flex h-full w-full flex-col border-r border-[#1F1F23] bg-[#060607]">
-      <div class="flex h-12 shrink-0 items-center justify-between border-b border-[#1F1F23] px-3.5">
-        <button type="button" data-action="nav-home" class="flex items-center gap-2.5 rounded-[4px] py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
-          ${renderTesseraLogo(18)}
-          <span class="font-pixel text-[13px] tracking-wider text-[#F4F4F5]">TESSERA</span>
-        </button>
-        <div class="flex items-center gap-1">
-          <button type="button" data-action="open-command" class="flex h-7 items-center gap-1 rounded-[4px] border border-[#1F1F23] bg-[#111113] px-1.5 text-[11px] text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]" title="Command menu (Cmd/Ctrl+K)">
-            <i data-lucide="search" class="h-3 w-3"></i>
-            <span class="font-mono text-[10px]">⌘K</span>
-          </button>
-          <button type="button" data-action="toggle-sidebar" class="flex h-7 w-7 items-center justify-center rounded-[4px] text-[#71717A] hover:bg-[#111113] hover:text-[#F4F4F5]" title="Collapse sidebar" aria-label="Collapse sidebar">
-            <i data-lucide="chevron-left" class="h-3.5 w-3.5"></i>
-          </button>
-        </div>
-      </div>
-
-      <div class="shrink-0 space-y-1 p-2.5">
-        <button type="button" data-action="nav-home" class="flex w-full items-center justify-between rounded-[5px] border px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${appState.screen === "home" ? "border-[#8B5CF6]/50 bg-[#8B5CF6]/12 text-[#F4F4F5]" : "border-transparent text-[#A1A1AA] hover:bg-[#111113] hover:text-[#F4F4F5]"}">
-          <span class="flex items-center gap-2"><i data-lucide="plus" class="h-3.5 w-3.5 text-[#A78BFA]"></i>New chat</span>
-          <span class="font-mono text-[10px] text-[#71717A]">Home</span>
-        </button>
-        <button type="button" data-action="nav-canvas" class="flex w-full items-center justify-between rounded-[5px] border px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${appState.screen === "work" ? "border-[#8B5CF6]/50 bg-[#8B5CF6]/12 text-[#F4F4F5]" : "border-transparent text-[#A1A1AA] hover:bg-[#111113] hover:text-[#F4F4F5]"}">
-          <span class="flex items-center gap-2"><i data-lucide="layers" class="h-3.5 w-3.5 text-[#A78BFA]"></i>Workspace</span>
-          <span class="flex items-center gap-1.5 font-mono text-[10px] text-[#A78BFA]">
-            <span class="h-1.5 w-1.5 bg-[#8B5CF6] ${activeSlotCount > 0 ? "animate-pulse" : ""}"></span>
-            ${slotsText(appState.agentsAtOnce)}
-          </span>
-        </button>
-      </div>
-
-      <div id="sidebar-list" class="min-h-24 flex-1 overflow-y-auto px-3 pt-2 pb-2">
-        <div class="mb-1.5 flex items-center justify-between">
-          <span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Chats</span>
-          <span class="font-mono text-[10px] text-[#52525B]">${appState.chats.length}</span>
-        </div>
-        <div class="space-y-1.5">${chatCards}</div>
-        <div class="mt-4 mb-1.5 flex items-center justify-between">
-          <span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Just chat</span>
-          <button type="button" data-action="talk-new" aria-label="New chat without building" class="rounded-[4px] px-1.5 py-0.5 text-[11px] text-[#A78BFA] hover:bg-[#111113] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">New</button>
-        </div>
-        ${talks.length > 0 ? `<div class="space-y-1.5">${talkCards}</div>` : '<p class="text-xs text-[#71717A]">Talk with one AI. Nothing is built.</p>'}
-        ${oldRuns.length > 0 ? `<div class="mt-4 mb-1.5 flex items-center justify-between"><span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Earlier runs</span><span class="font-mono text-[10px] text-[#52525B]">${oldRuns.length}</span></div><div class="space-y-1.5">${oldRunCards}</div>` : ""}
-      </div>
-
-      <div class="flex max-h-[40vh] min-h-9 flex-col overflow-hidden border-t border-[#1F1F23] bg-[#080809] px-3 py-1.5">
-        ${projects.html(appState.project.name)}
-      </div>
-
-      <div class="shrink-0 border-t border-[#1F1F23] bg-[#080809] p-3">
-        <div class="mb-1 flex items-center justify-between">
-          <span class="font-pixel text-[9px] uppercase tracking-widest text-[#A1A1AA]">At work</span>
-          <span class="font-mono text-[10px] text-[#A1A1AA]" title="${escapeHtml(agentsWhy())}">${slotsText(appState.agentsAtOnce)} agents</span>
-        </div>
-        ${usageHtml({ tools: appState.usage, pause: appState.allowance?.pause, isOpen: isUsageOpen(), hasFailed: appState.hasUsageFailed })}
-        <button type="button" data-action="open-connect" class="mt-3 flex w-full items-center gap-2 rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
-          <i data-lucide="plug" class="h-3.5 w-3.5"></i>Connect your AI
-        </button>
-        <button type="button" data-action="open-settings" class="mt-2 flex w-full items-center justify-between rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
-          <span class="flex items-center gap-2"><i data-lucide="sliders-horizontal" class="h-3.5 w-3.5"></i>Settings</span>
-          <span class="font-mono text-[10px] text-[#71717A]"></span>
-        </button>
-      </div>
-    </aside>
-  `;
-  document.getElementById("sidebar-list").scrollTop = listTop;
-  document.getElementById("project-list")?.scrollTo(0, projectsTop);
-  document.getElementById("usage-list")?.scrollTo(0, usageTop);
-  document
-    .getElementById("project-search")
-    ?.addEventListener("input", (e) => projects.search(e.target.value));
+  // The project is only said where it is not the one new chats are about.
+  const about = (title, when, project) =>
+    [title, when, project && project !== appState.project.name ? project : ""].filter(Boolean).join("\n");
+  const isBusy = (run) => run !== undefined && summaryState(run) === "Working";
+  const view = {
+    isFolded,
+    isHome: appState.screen === "home",
+    isCanvas: appState.screen === "canvas",
+    isOffice: appState.screen === "office",
+    isDecisions: appState.screen === "decisions",
+    hasWork: countActive() > 0,
+    chats: appState.chats.map((chat) => ({
+      action: "select-chat",
+      id: chat.id,
+      title: shortTitle(chat.title),
+      state: chatState(chat, appState.runs),
+      isSelected: isWork && chat.id === appState.activeChatId,
+      isWorking: isBusy(findRun(currentPlanId(chat.planIds, appState.runs))),
+      isNew: notices.isUnseen(chat.id),
+      about: about(chat.title, timeAgo(chat.createdAt), chat.project),
+      ...chatMarks(
+        "lead",
+        chat,
+        chat.planIds.some((id) => isBusy(findRun(id))),
+      ),
+    })),
+    talks: justChat.list().map((talk) => ({
+      action: "talk-open",
+      id: talk.id,
+      title: shortTitle(talk.title),
+      state: null,
+      isSelected: appState.screen === "talk" && talk.id === justChat.openId(),
+      about: about(talk.title, timeAgo(talk.createdAt)),
+      ...chatMarks("talk", talk),
+    })),
+    runs: runsWithoutChat(appState.chats, appState.runs).map((run) => ({
+      action: "select-run",
+      id: run.id,
+      title: run.title,
+      state: summaryState(run),
+      isSelected: isWork && appState.activeChatId === null && run.id === appState.activeRunId,
+      isWorking: isBusy(run),
+      isNew: notices.isUnseen(run.id),
+      about: about(run.title, run.createdAt, run.plan.project),
+    })),
+    projectsHtml: projects.html(appState.project.name, github.html()),
+    usageHtml: usageHtml({
+      tools: appState.usage,
+      pause: appState.allowance?.pause,
+      isOpen: isUsageOpen(),
+      hasFailed: appState.hasUsageFailed,
+    }),
+  };
+  shownInSidebar = view;
+  draw(mount, sidebarHtml(view));
 }
 
 function renderTopbar() {
@@ -596,54 +495,44 @@ function renderTopbar() {
 }
 
 function drawTopbar() {
-  const mount = document.getElementById("topbar-mount");
   const run = getActiveRun();
-  const branch = run?.plan.final?.branch;
   const summary = getActiveSummary();
-  const title = summary ? shortTitle(summary.title) : (run?.title ?? "Nothing open");
-  const layouts =
-    appState.screen === "work" && appState.activeChatId !== null
-      ? `<div class="flex items-center rounded-[5px] border border-[#1F1F23] bg-[#111113] p-0.5" role="group" aria-label="What to show">
-          ${[
-            ["chat", "Chat"],
-            ["both", "Both"],
-            ["agents", appState.preview === null ? "Agents" : "Preview"],
-          ]
-            .map(
-              ([id, label]) =>
-                `<button type="button" data-action="set-layout" data-layout="${id}" aria-pressed="${appState.layout === id}" class="rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors ${appState.layout === id ? "bg-[#27272A] text-[#F4F4F5]" : "text-[#A1A1AA] hover:text-[#F4F4F5]"}">${label}</button>`,
-            )
-            .join("")}
-        </div>`
-      : "";
-
-  const breadcrumb =
-    appState.screen === "talk"
-      ? `<span class="font-mono text-[#71717A]">just chat</span><span class="text-[#3F3F46]">/</span><span class="truncate font-medium text-[#F4F4F5]">${escapeHtml(justChat.title())}</span>`
-      : appState.screen === "home"
-        ? `<span class="font-mono text-[#71717A]">control-room</span><span class="text-[#3F3F46]">/</span><span class="font-medium text-[#F4F4F5]">New chat</span>`
-        : `<span class="rounded-[4px] border border-[#1F1F23] bg-[#111113] px-1.5 py-0.5 font-mono text-[11px] text-[#A1A1AA]">${escapeHtml(openProject())}</span>
-       <span class="text-[#3F3F46]">/</span>
-       <span class="truncate font-medium text-[#F4F4F5]">${escapeHtml(title)}</span>
-       ${branch ? `<span class="hidden items-center gap-1 font-mono text-[11px] text-[#71717A] md:inline-flex"><i data-lucide="git-branch" class="h-3 w-3"></i>${escapeHtml(branch)}</span>` : ""}`;
-
-  mount.innerHTML = `
-    <div class="flex items-center gap-2 min-w-0 text-xs">${breadcrumb}</div>
-    <div class="flex shrink-0 items-center gap-2">
-      ${renderConnection()}
-      ${layouts}
-      <div class="flex items-center rounded-[5px] border border-[#1F1F23] bg-[#111113] p-0.5">
-        <button type="button" data-action="nav-home" class="rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors ${appState.screen === "home" ? "bg-[#8B5CF6] text-white" : "text-[#A1A1AA] hover:text-[#F4F4F5]"}">Home</button>
-        <button type="button" data-action="nav-canvas" class="rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors ${appState.screen === "work" ? "bg-[#8B5CF6] text-white" : "text-[#A1A1AA] hover:text-[#F4F4F5]"}">Workspace</button>
-      </div>
-      <button type="button" data-action="open-command" class="hidden items-center gap-1.5 rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:border-[#2E2E35] hover:text-[#F4F4F5] sm:inline-flex">
-        <i data-lucide="command" class="h-3 w-3"></i>
-        <span>Commands</span>
-        <kbd class="ml-0.5 font-mono text-[10px] text-[#71717A]">⌘K</kbd>
-      </button>
-      <a href="${STUDIO}" data-other-page title="The other page of this app. It shows the same work." class="rounded-[4px] px-2 py-1.5 text-xs font-medium text-[#C4B5FD] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">Studio</a>
-    </div>
-  `;
+  const isWork = appState.screen === "work";
+  const isCanvas = appState.screen === "canvas";
+  const office = appState.screen === "office" ? officeSummary(appState.runs, appState.chats) : null;
+  const title =
+    isWork || isCanvas
+      ? summary
+        ? shortTitle(summary.title)
+        : (run?.title ?? (isCanvas ? "Canvas" : "Nothing open"))
+      : appState.screen === "talk"
+        ? justChat.title()
+        : office
+          ? "Office"
+          : appState.screen === "decisions"
+            ? "Decisions"
+            : "";
+  const layouts = [
+    ["chat", "Chat"],
+    ["both", "Both"],
+    ["agents", appState.preview === null ? "Steps" : "Preview"],
+  ]
+    .filter(([id]) => id !== "both" || !narrow.matches)
+    .map(
+      ([id, label]) =>
+        `<button type="button" data-action="set-layout" data-layout="${id}" aria-pressed="${layoutNow() === id}">${label}</button>`,
+    );
+  draw(
+    document.getElementById("topbar-mount"),
+    `<h1 class="top-title">${escapeHtml(title)}</h1>
+    ${isWork || (isCanvas && run) ? `<span class="top-project">${escapeHtml(openProject())}</span>` : ""}
+    <span class="grow"></span>
+    ${renderConnection()}
+    ${isCanvas && run ? `${countHtml(run, agentsWhy())}${callHtml(run)}<button type="button" data-action="show-list" class="btn btn-sm btn-quiet">${appState.activeChatId === null ? "Show as a list" : "Open the chat"}</button>` : ""}
+    ${office ? `<p class="board-count" title="${escapeHtml(agentsWhy())}">${office.text}</p>${office.waiting > 0 ? `<button type="button" data-key="call" data-enter data-action="go-needs" class="board-call">${office.waiting === 1 ? "1 needs you" : `${office.waiting} need you`}</button>` : ""}` : ""}
+    ${appState.screen === "talk" && justChat.openId() !== null ? '<button type="button" data-action="talk-new" class="btn btn-sm btn-quiet">New talk</button>' : ""}
+    ${isWork && appState.activeChatId !== null ? `<div class="seg" role="group" aria-label="What to show">${layouts.join("")}</div>` : ""}`,
+  );
 }
 
 // Below the top bar on every screen, only while there is something to say.
@@ -654,7 +543,7 @@ function renderAllowanceBar() {
   const lost = isSaidAlready ? null : connectionNote(appState.connection, appState.isLost);
   keepFocus("allowance-mount", () => {
     document.getElementById("allowance-mount").innerHTML =
-      lostBarHtml(lost) + barHtml(bar, appState.isContinuing);
+      lostBarHtml(lost) + barHtml(bar, appState.isContinuing) + notices.barHtml();
   });
 }
 
@@ -669,91 +558,54 @@ function updateHomeSend() {
   if (button !== null) button.disabled = !canSubmitGoal();
 }
 const homeBoxHtml = (tpl) =>
-  `<textarea id="goal-prompt" rows="2" maxlength="${MAX_CHAT_TEXT}" placeholder="${escapeHtml(tpl.placeholder)}" aria-label="What should the agents build?" class="block max-h-64 min-h-20 w-full resize-none bg-transparent px-4.5 pt-4 pb-2 text-[15px] leading-6 text-[#F4F4F5] placeholder-[#8A8A93] focus:outline-none">${escapeHtml(appState.promptText)}</textarea>`;
+  `<textarea id="goal-prompt" rows="2" maxlength="${MAX_CHAT_TEXT}" placeholder="${escapeHtml(tpl.placeholder)}" aria-label="What should the agents build?" class="block max-h-64 min-h-20 w-full resize-none bg-transparent px-4.5 pt-4 pb-2 text-[15px] leading-6 text-bright placeholder:text-faint">${escapeHtml(appState.promptText)}</textarea>`;
 
 function drawHomeScreen() {
   const mount = document.getElementById("screen-mount");
   const { team } = appState;
   const tpl = getLook();
-
   if (appState.isSubmittingGoal) {
-    mount.innerHTML = `
-      <div class="relative flex h-full flex-col items-center justify-center px-6">
-        <div class="z-10 flex flex-col items-center rounded-[6px] border border-[#1F1F23] bg-[#111113] px-10 py-9">
-          ${renderPixelLoader("Opening the chat with the Lead...")}
-          <p class="mt-3 text-xs text-[#71717A]">Project: <span class="font-mono text-[#A1A1AA]">${escapeHtml(appState.project.name)}</span></p>
-        </div>
-      </div>
-    `;
+    mount.innerHTML = `<div class="home"><div class="home-middle items-center">${renderPixelLoader("Opening the chat with the Lead")}</div></div>`;
     return;
   }
-
+  if (document.getElementById("home") === null) mount.innerHTML = '<div id="home" class="h-full"></div>';
   const members = team === null ? [] : activeMembers(team);
-  const teamHtml =
-    team === null
-      ? `<button type="button" data-action="open-team" ${appState.templates.length === 0 ? "disabled" : ""} class="flex w-full items-center justify-between gap-3 rounded-[6px] border border-[#8B5CF6]/50 bg-[#8B5CF6]/12 px-4 py-3 text-left transition-colors hover:border-[#8B5CF6] hover:bg-[#8B5CF6]/20 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
-          <span><span class="block text-sm font-medium text-[#F4F4F5]">Choose a template</span><span class="mt-0.5 block text-xs text-[#A1A1AA]">Pick a card and see who is on your team</span></span>
-          <i data-lucide="layers" class="h-4 w-4 text-[#A78BFA]"></i>
-        </button>`
-      : `<div class="flex items-center justify-between gap-3 rounded-[6px] border border-[#8B5CF6]/50 bg-[#8B5CF6]/12 px-4 py-3">
-          <div class="flex min-w-0 items-center gap-3">
-            <i data-lucide="${tpl.icon}" class="h-4 w-4 shrink-0 text-[#A78BFA]"></i>
-            <div class="min-w-0"><div class="text-sm font-medium text-[#F4F4F5]">${escapeHtml(tpl.label)}, ${members.length} agents${team.autoAgents ? ", and automatic ones" : ""}</div><div class="mt-0.5 truncate text-xs text-[#A1A1AA]">${escapeHtml(members.map((m) => m.name).join(", "))}</div></div>
-          </div>
-          <button type="button" data-action="open-team" class="shrink-0 rounded-[5px] border border-[#27272A] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#D4D4D8] hover:border-[#8B5CF6]/60 hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">Change</button>
-        </div>`;
-
-  const startersHtml = tpl.starters
-    .map(
-      (s, idx) => `
-    <button type="button" data-action="use-starter" data-starter-index="${idx}" class="group flex items-start justify-between gap-2 rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] p-3 text-left text-xs leading-snug text-[#A1A1AA] transition-colors hover:border-[#2E2E35] hover:bg-[#111113] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]">
-      <span class="line-clamp-2">${escapeHtml(s)}</span>
-      <i data-lucide="arrow-up-right" class="h-3.5 w-3.5 shrink-0 text-[#52525B] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#A78BFA]"></i>
-    </button>
-  `,
-    )
-    .join("");
-
-  const canSend = canSubmitGoal();
-
-  mount.innerHTML = `
-    <div class="relative flex h-full flex-col items-center justify-center overflow-y-auto px-8 py-10">
-      <div class="z-10 w-full max-w-[740px]">
-        <div class="mb-7 flex flex-col items-center text-center">
-          <div class="mb-3.5 flex items-center gap-2 rounded-[4px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1">
-            ${renderPixelMascot("Lead", "idle", 22)}
-            <span id="agents-up-to" class="font-mono text-[11px] text-[#A1A1AA]" title="${escapeHtml(agentsWhy())}">${upToText(appState.agentsAtOnce)}</span>
-          </div>
-          <h1 class="text-[26px] font-medium tracking-tight text-[#F4F4F5]">${team === null ? "What should the agents build?" : "Your team is ready. What should it build?"}</h1>
-          <p class="mt-1.5 text-sm text-[#71717A]">Say it in your own words. The Lead asks what it needs to know, and nothing starts before you say so.</p>
-        </div>
-
-        <div class="mb-4">${teamHtml}</div>
-
-        ${composerHtml({
-          box: homeBoxHtml(tpl),
-          plan: { isOn: appState.isHomePlanMode, action: "home-plan-mode" },
-          send: "submit-goal",
-          sendId: "submit-goal-btn",
-          canSend,
-        })}
-        <p class="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-[#8A8A93]"><i data-lucide="folder-git-2" class="h-3 w-3"></i>In <span class="font-mono text-[#D4D4D8]">${escapeHtml(appState.project.name)}</span><span aria-hidden="true">·</span>Enter sends, Shift+Enter makes a new line</p>
-
-        ${appState.homeProblem ? `<p role="alert" class="mt-3 rounded-[5px] border border-[#EF4444]/30 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5]">${escapeHtml(appState.homeProblem)}</p>` : ""}
-
-        <div class="mt-5">
-          <div class="mb-2"><span class="font-pixel text-[9px] uppercase tracking-widest text-[#71717A]">Try an example</span></div>
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">${startersHtml}</div>
-        </div>
-      </div>
-    </div>
-  `;
+  const chosen = team && {
+    label: `${tpl.label}, ${members.length} agents${team.autoAgents ? " and automatic ones" : ""}`,
+    names: members.map((m) => m.name).join(", "),
+  };
+  const html = homeHtml({
+    boxHtml: composerHtml({
+      box: homeBoxHtml(tpl),
+      plan: { isOn: appState.isHomePlanMode, action: "home-plan-mode" },
+      send: "submit-goal",
+      sendId: "submit-goal-btn",
+      canSend: canSubmitGoal(),
+    }),
+    project: appState.project.name,
+    team: chosen,
+    canPickTeam: appState.templates.length > 0,
+    starters: tpl.starters,
+    problem: appState.homeProblem,
+    agents: upToText(appState.agentsAtOnce),
+  });
+  const old = document.getElementById("goal-prompt");
+  draw(document.getElementById("home"), html);
+  fillMosaic(appState.promptText);
 
   const textarea = document.getElementById("goal-prompt");
+  if (textarea.value !== appState.promptText) textarea.value = appState.promptText;
   fitInput(textarea);
+  if (textarea !== old) attachHomeBox(textarea);
+  updateHomeSend(); // typing changes the button without drawing the page
+  boxList.follow();
+}
+
+function attachHomeBox(textarea) {
   textarea.addEventListener("input", () => {
-    appState.promptText = textarea.value;
+    setPrompt(textarea.value);
     fitInput(textarea);
+    fillMosaic(textarea.value);
     updateHomeSend();
   });
   textarea.addEventListener("keydown", (e) => {
@@ -765,397 +617,203 @@ function drawHomeScreen() {
   composer.attach();
 }
 
-// Over the cards, from the top of one to the top of the other, so it does not hide the line of the steps.
-function talkLine({ a, b }) {
-  const [from, to] = [a, b].map(getNodePosition);
-  const [x1, x2] = [from.x, to.x].map((x) => x + NODE_WIDTH / 2);
-  const isAbove = from.x === to.x;
-  // In one column a line over the top would be hidden by the cards, so it goes around the side.
-  if (isAbove) {
-    const [y1, y2] = [from.y, to.y].map((y) => y + NODE_HEIGHT / 2);
-    const x = from.x + NODE_WIDTH;
-    return {
-      path: `M ${x} ${y1} C ${x + 48} ${y1}, ${x + 48} ${y2}, ${x} ${y2}`,
-      x: x + 36,
-      y: (y1 + y2) / 2,
-    };
+function renderBoard() {
+  keepFocus("board-mount", fillBoard);
+}
+
+const NEW_CHAT = '<button type="button" data-action="nav-home" class="btn btn-main mt-4">New chat</button>';
+// What the place of the steps says while there are none.
+function emptyBoard() {
+  if (appState.connection === "rejected") return { title: "This link is old", text: OLD_LINK_TEXT };
+  if (!appState.isLoaded) return { title: "Loading", text: "Getting your chats and agents." };
+  return appState.activeChatId === null
+    ? { title: "Nothing is open", text: "Start a chat and say what you want to build.", button: NEW_CHAT }
+    : {
+        title: "Your plan appears here",
+        text: "Tell the Lead what you want. When it knows enough, it shows you the steps and who does them.",
+      };
+}
+
+// Before the start each step can be changed by hand: on the newest plan of the chat (see chat.ts).
+function canChangeSteps(run) {
+  if (run.plan.status !== "proposed" || appState.chat === null) return false;
+  return chatItems(appState.chat, appState.runs).some(
+    ({ kind, card }) =>
+      kind === "plan" &&
+      card.planId === run.id &&
+      card.steps.some(({ buttons }) => buttons.some(({ op }) => op === "edit-step")),
+  );
+}
+
+// What the list and the canvas both have to know.
+const boardOptions = (run) => ({
+  selectedId: appState.selectedTaskId,
+  busy: appState.busy,
+  talks: talksOf(run),
+  canChange: canChangeSteps(run),
+});
+const canShowSteps = () =>
+  getActiveRun() !== undefined && appState.isLoaded && appState.connection !== "rejected";
+
+function fillBoard() {
+  const mount = document.getElementById("board-mount");
+  const run = getActiveRun();
+  if (!canShowSteps()) {
+    draw(mount, emptyBoardHtml(emptyBoard()));
+    return;
   }
-  const path = `M ${x1} ${from.y} C ${x1} ${from.y - 40}, ${x2} ${to.y - 40}, ${x2} ${to.y}`;
-  return { path, x: (x1 + x2) / 2, y: (from.y + to.y) / 2 - 30 };
+  // Once all is finished there is nothing left to approve.
+  const isOver = run.tasks.every(({ state }) => state === "Done" || state === "Cancelled");
+  const approval = isOver ? "" : renderApprovalSwitch();
+  drawBoard(mount, run, {
+    ...boardOptions(run),
+    approvalHtml: approval && `<span class="board-approve">Finished steps</span>${approval}`,
+    why: agentsWhy(),
+  });
 }
 
 function renderCanvas() {
-  keepFocus("canvas-mount", drawCanvas);
-}
-
-function drawCanvas() {
-  const mount = document.getElementById("canvas-mount");
   const run = getActiveRun();
-
-  if (appState.connection === "rejected") {
-    renderMessage(mount, "This link is old", OLD_LINK_TEXT);
-    return;
-  }
-
-  if (!appState.isLoaded) {
-    mount.innerHTML = `
-      <div class="flex h-full items-center justify-center">
-        <div class="rounded-[6px] border border-[#1F1F23] bg-[#111113] px-10 py-8">
-          ${renderPixelLoader("Loading your agents...")}
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  if (!run) {
-    mount.innerHTML = `
-      <div class="flex h-full items-center justify-center px-6">
-        <div class="max-w-sm rounded-[6px] border border-[#1F1F23] bg-[#111113] p-6 text-center">
-          <div class="mx-auto mb-3 flex justify-center">${renderPixelMascot("Lead", "idle", 44)}</div>
-          <h2 class="text-sm font-medium text-[#F4F4F5]">${appState.activeChatId === null ? "Nothing here yet" : "Your agents will appear here"}</h2>
-          <p class="mt-1.5 text-xs leading-relaxed text-[#A1A1AA]">${appState.activeChatId === null ? "Start a chat and say what you want to build." : "Tell the Lead what you want. When it knows enough, it shows you the steps and who does them."}</p>
-          ${
-            appState.activeChatId === null
-              ? '<div class="mt-4 flex justify-center"><button type="button" data-action="nav-home" class="rounded-[5px] bg-[#8B5CF6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#A78BFA]">New chat</button></div>'
-              : ""
-          }
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  const queuedTasks = run.tasks.filter((t) => t.kind === "task" && t.state === "Waiting");
-  const approvalCount = run.tasks.filter((t) => t.state === "Waiting for approval").length;
-  const blockedCount = run.tasks.filter((t) => t.state === "Blocked").length;
-  const doneCount = run.tasks.filter((t) => t.kind === "task" && t.state === "Done").length;
-  const selectedTask = run.tasks.find((t) => t.id === appState.selectedTaskId) || null;
-
-  const matchesFilter = (t) => {
-    if (appState.canvasFilter === "all") return true;
-    if (appState.canvasFilter === "active") return isActiveState(t.state);
-    if (appState.canvasFilter === "needs-me") return t.state === "Waiting for approval";
-    if (appState.canvasFilter === "blocked") return t.state === "Blocked";
-    if (appState.canvasFilter === "done") return t.state === "Done";
-    return true;
-  };
-
-  // Build SVG edges
-  let edgesSvg = "";
-  run.tasks.forEach((target) => {
-    target.dependencies.forEach((depId) => {
-      const source = run.tasks.find((t) => t.id === depId);
-      if (!source) return;
-      const p1 = getNodePosition(source);
-      const p2 = getNodePosition(target);
-      const x1 = p1.x + NODE_WIDTH;
-      const y1 = p1.y + NODE_HEIGHT / 2;
-      const x2 = p2.x;
-      const y2 = p2.y + NODE_HEIGHT / 2;
-      const midX = x1 + (x2 - x1) * 0.5;
-      const d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
-      const isLive =
-        isActiveState(target.state) || (isActiveState(source.state) && target.state === "Waiting");
-      const isBlocked = target.state === "Blocked" || source.state === "Blocked";
-      const isHighlighted = appState.selectedTaskId === source.id || appState.selectedTaskId === target.id;
-      const stroke = isHighlighted ? "#A78BFA" : isBlocked ? "#EF4444" : isLive ? "#8B5CF6" : "#27272A";
-      const strokeW = isHighlighted || isLive ? 1.75 : 1.25;
-      const dash = isBlocked ? 'stroke-dasharray="4 4"' : "";
-
-      const movingPixels =
-        isLive && !isReducedMotion()
-          ? `<rect width="5" height="5" x="-2.5" y="-2.5" fill="#A78BFA"><animateMotion dur="2.2s" repeatCount="indefinite" path="${d}" /></rect>
-           <rect width="4" height="4" x="-2" y="-2" fill="#8B5CF6" opacity="0.7"><animateMotion dur="2.2s" begin="1.1s" repeatCount="indefinite" path="${d}" /></rect>`
-          : "";
-
-      edgesSvg += `<g><path d="${d}" fill="none" stroke="${stroke}" stroke-width="${strokeW}" ${dash} opacity="${isHighlighted ? 0.95 : 0.75}" />${movingPixels}</g>`;
-    });
+  const mount = document.getElementById("screen-mount");
+  keepFocus("screen-mount", () => {
+    if (canShowSteps()) drawCanvas(mount, run, boardOptions(run));
+    else drawCanvas(mount, undefined, { empty: emptyBoard() });
   });
-
-  const talks = talksOf(run);
-  const talkButtons = talks.map((talk) => {
-    const { path, x, y } = talkLine(talk);
-    const isMoving = talk.isWaiting && !isReducedMotion();
-    edgesSvg += `<g><path d="${path}" fill="none" stroke="#2DD4BF" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.8" />${isMoving ? `<rect width="5" height="5" x="-2.5" y="-2.5" fill="#5EEAD4"><animateMotion dur="1.6s" repeatCount="indefinite" path="${path}" /></rect>` : ""}</g>`;
-    const label = `Messages between ${talk.a.role} and ${talk.b.role}`;
-    return `<button type="button" data-canvas-hud="true" data-action="open-talk" data-key="${escapeHtml(talk.key)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" data-style="transform:translate3d(${x - 20}px, ${y - 11}px, 0)" class="absolute top-0 left-0 z-30 flex h-[22px] w-10 items-center justify-center gap-1 rounded-full border border-[#2DD4BF]/60 bg-[#0B1F1D] font-mono text-[10px] text-[#5EEAD4] hover:bg-[#134E4A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5EEAD4]"><i data-lucide="message-square" class="h-3 w-3"></i>${talk.messages.length}</button>`;
-  });
-
-  // Build Nodes (with subtle purple pixel shimmer strip on live active nodes)
-  const nodesHtml = run.tasks
-    .map((task) => {
-      const pos = getNodePosition(task);
-      const meta = STATE_META[task.state];
-      const active = isActiveState(task.state);
-      const selected = task.id === appState.selectedTaskId;
-      const dimmed = !matchesFilter(task);
-      const progressTone =
-        task.state === "Done"
-          ? "green"
-          : task.state === "Waiting for approval"
-            ? "amber"
-            : task.state === "Blocked"
-              ? "red"
-              : active
-                ? "purple"
-                : "muted";
-
-      const borderCls = selected
-        ? "border-[#8B5CF6] shadow-[0_0_0_1px_rgba(139,92,246,0.35)] z-20"
-        : active
-          ? "border-[#8B5CF6]/55 hover:border-[#8B5CF6]/85 z-10"
-          : task.state === "Blocked"
-            ? "border-[#EF4444]/40 hover:border-[#EF4444]/70 z-10"
-            : task.state === "Waiting for approval"
-              ? "border-[#F59E0B]/40 hover:border-[#F59E0B]/70 z-10"
-              : "border-[#1F1F23] hover:border-[#32323A] z-10";
-
-      const bodyLine =
-        task.state === "Blocked" && task.blockedReason
-          ? `<div class="mt-2.5 rounded-[4px] border border-[#EF4444]/30 bg-[#EF4444]/10 px-2 py-1.5 text-[11px] leading-snug text-[#FCA5A5] line-clamp-3" title="${escapeHtml(task.blockedReason)}">${escapeHtml(task.blockedReason)}</div>`
-          : task.asks
-            ? `<div class="mt-2.5 rounded-[4px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 px-2 py-1.5 text-[11px] leading-snug text-[#FDE68A]" title="${escapeHtml(task.asks)}"><p class="line-clamp-3 break-words"><strong class="font-medium text-[#FBBF24]">You decide:</strong> ${escapeHtml(task.asks)}</p></div>`
-            : `<p class="mt-2 line-clamp-2 text-[11px] leading-snug text-[#A1A1AA]" title="${escapeHtml(task.statusLine)}">${escapeHtml(task.statusLine)}</p>`;
-
-      const quickBtns = task.actions
-        .map(
-          ({ op, label, main }) =>
-            `<button type="button" data-action="task-action" data-run-id="${run.id}" data-task-id="${escapeHtml(task.id)}" data-op="${op}" ${appState.busy.has(`${run.id}/${task.id}`) ? "disabled" : ""} class="rounded-[4px] border px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 ${main ? "border-[#8B5CF6] bg-[#8B5CF6] text-white hover:bg-[#A78BFA]" : "border-[#27272A] bg-[#18181B] text-[#A1A1AA] hover:border-[#8B5CF6]/60 hover:text-[#F4F4F5]"}">${label}</button>`,
-        )
-        .join("");
-
-      const dissolveHtml = appState.dissolvingTaskIds[task.id] ? renderDissolveGrid(8, 5) : "";
-      const activeBannerHtml = active
-        ? `
-      <div class="pointer-events-none absolute inset-x-0 top-0 h-11 overflow-hidden opacity-70" aria-hidden="true">
-        <canvas data-pixel-wave="node-${task.id}" data-wave-on="true" data-wave-intensity="0.55" data-wave-origin="center" class="absolute inset-0"></canvas>
-        <div class="absolute inset-0 bg-gradient-to-b from-transparent via-[#111113]/55 to-[#111113]"></div>
-      </div>
-    `
-        : "";
-
-      return `
-      <div data-node-card="true" data-action="select-task" data-task-id="${task.id}" role="button" tabindex="0"
-        data-style="width:${NODE_WIDTH}px;min-height:${NODE_HEIGHT}px;transform:translate3d(${pos.x}px, ${pos.y}px, 0)"
-        class="absolute top-0 left-0 flex flex-col justify-between overflow-hidden rounded-[6px] border bg-[#111113] p-3.5 text-left transition-[border-color,opacity] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${borderCls} ${dimmed ? "opacity-30" : "opacity-100"}">
-        ${activeBannerHtml}
-        ${dissolveHtml}
-        <div class="relative z-10">
-          <div class="flex items-start justify-between gap-2.5">
-            <div class="flex items-center gap-2.5 min-w-0">
-              ${renderPixelMascot(task.agent, meta.mascotMood, 34)}
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-xs font-medium text-[#F4F4F5] truncate">${escapeHtml(task.agentLabel)}</span>
-                  <span class="text-[11px] text-[#71717A] truncate">· ${escapeHtml(task.role)}</span>
-                </div>
-                <div class="mt-0.5 flex items-center gap-1 font-mono text-[10px] text-[#71717A] truncate">
-                  <i data-lucide="folder-git-2" class="h-2.5 w-2.5 shrink-0"></i>
-                  <span class="truncate">${escapeHtml(task.detail)}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <h3 class="mt-2.5 truncate text-[13px] font-medium text-[#F4F4F5]" title="${escapeHtml(task.title)}">${escapeHtml(task.title)}</h3>
-          <div class="mt-2 flex items-center justify-between gap-2">
-            ${renderStateBadge(task.state, false)}
-          </div>
-          ${bodyLine}
-          ${task.skills.length === 0 ? "" : `<p class="mt-1.5 truncate text-[10px] text-[#C4B5FD]" title="Skills it loaded: ${escapeHtml(task.skills.join(", "))}">Skills: ${escapeHtml(task.skills.join(", "))}</p>`}
-        </div>
-        <div class="relative z-10 mt-3 pt-2.5 border-t border-[#1F1F23]">
-          <div class="mb-2 flex items-center justify-between gap-2">
-            <div class="flex-1">${renderPixelProgressBar(task.step * 20, 10, progressTone, active)}</div>
-            <span class="font-mono text-[10px] text-[#71717A] w-8 text-right">${task.step}/5</span>
-          </div>
-          <div class="flex min-h-5 items-center justify-end gap-2">
-            <div class="flex flex-wrap items-center justify-end gap-1">${quickBtns}</div>
-          </div>
-        </div>
-      </div>
-    `;
-    })
-    .join("");
-
-  const filterButtons = [
-    ["all", "All"],
-    ["active", "Active"],
-    ["needs-me", "Needs me"],
-    ["blocked", "Blocked"],
-    ["done", "Done"],
-  ]
-    .map(
-      ([k, label]) => `
-    <button type="button" data-action="canvas-filter" data-filter="${k}" class="rounded-[4px] px-2 py-1 text-[11px] font-medium transition-colors ${appState.canvasFilter === k ? "bg-[#1F1F23] text-[#F4F4F5]" : "text-[#71717A] hover:text-[#E4E4E7]"}">${label}</button>
-  `,
-    )
-    .join("");
-
-  const selectedBar = selectedTask
-    ? `
-    <div class="flex items-center gap-3 rounded-[6px] border border-[#8B5CF6]/50 bg-[#111113] px-3.5 py-2.5 shadow-lg">
-      ${renderPixelMascot(selectedTask.agent, STATE_META[selectedTask.state].mascotMood, 28)}
-      <div class="min-w-0">
-        <div class="flex items-center gap-2">
-          <span class="text-xs font-medium text-[#F4F4F5] truncate max-w-[220px]">${escapeHtml(selectedTask.title)}</span>
-          <span class="shrink-0">${renderStateBadge(selectedTask.state, true)}</span>
-        </div>
-        <div class="mt-0.5 line-clamp-3 max-w-[480px] text-[11px] break-words text-[#A1A1AA]">${escapeHtml(selectedTask.statusLine)}</div>
-      </div>
-      <button type="button" data-action="clear-selection" class="ml-1 rounded-[4px] p-1 text-[#71717A] hover:bg-[#18181B] hover:text-[#F4F4F5]" aria-label="Clear selection">
-        <i data-lucide="x" class="h-3.5 w-3.5"></i>
-      </button>
-    </div>
-  `
-    : "";
-
-  const queuePills =
-    queuedTasks.length === 0
-      ? '<span class="text-[11px] text-[#71717A]">No tasks waiting</span>'
-      : `<div class="flex items-center gap-1.5">${queuedTasks
-          .slice(0, 3)
-          .map(
-            (qt, index) => `
-        <button type="button" data-action="select-task" data-task-id="${qt.id}" class="${index === 2 ? "hidden @5xl:flex" : "flex"} items-center gap-1.5 rounded-[4px] border border-[#27272A] bg-[#0A0A0B] px-2 py-0.5 text-[11px] text-[#A1A1AA] hover:border-[#8B5CF6]/50 hover:text-[#F4F4F5]">
-          <i data-lucide="clock" class="h-2.5 w-2.5 text-[#71717A]"></i>
-          <span class="max-w-[130px] truncate">${escapeHtml(qt.title)}</span>
-        </button>
-      `,
-          )
-          .join("")}</div>`;
-
-  mount.innerHTML = `
-    <div class="@container relative flex h-full flex-col overflow-hidden">
-      <div data-canvas-hud="true" class="z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#1F1F23] bg-[#0A0A0B]/95 px-4 py-2.5">
-        <div class="flex flex-wrap items-center gap-2">
-          <div title="${escapeHtml(agentsWhy())}" class="flex items-center gap-2 rounded-[5px] border border-[#8B5CF6]/40 bg-[#8B5CF6]/10 px-2.5 py-1">
-            <i data-lucide="cpu" class="h-3.5 w-3.5 text-[#A78BFA]"></i>
-            <span class="font-mono text-xs font-medium text-[#F4F4F5]">${slotsText(appState.agentsAtOnce)}</span>
-            <span class="text-[11px] text-[#C4B5FD]">agents</span>
-          </div>
-          <div class="flex items-center gap-1.5 rounded-[5px] border border-[#1F1F23] bg-[#111113] px-2.5 py-1 text-[11px] text-[#A1A1AA]">
-            <i data-lucide="clock" class="h-3 w-3 text-[#71717A]"></i>
-            <span class="font-mono text-[#E4E4E7]">${queuedTasks.length}</span><span>queued</span>
-          </div>
-          <div class="flex items-center gap-1.5 rounded-[5px] border border-[#F59E0B]/25 bg-[#F59E0B]/8 px-2.5 py-1 text-[11px] text-[#FBBF24]">
-            <i data-lucide="shield-alert" class="h-3 w-3"></i>
-            <span class="font-mono">${approvalCount}</span><span>needs me</span>
-          </div>
-          <div class="flex items-center gap-1.5 rounded-[5px] border border-[#EF4444]/25 bg-[#EF4444]/8 px-2.5 py-1 text-[11px] text-[#F87171]">
-            <i data-lucide="alert-triangle" class="h-3 w-3"></i>
-            <span class="font-mono">${blockedCount}</span><span>blocked</span>
-          </div>
-          <div class="flex items-center gap-1.5 rounded-[5px] border border-[#22C55E]/25 bg-[#22C55E]/8 px-2.5 py-1 text-[11px] text-[#4ADE80]">
-            <i data-lucide="check-circle-2" class="h-3 w-3"></i>
-            <span class="font-mono">${doneCount}</span><span>done</span>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2">
-          ${renderApprovalSwitch()}
-          <div class="hidden items-center rounded-[5px] border border-[#1F1F23] bg-[#111113] p-0.5 @5xl:flex">${filterButtons}</div>
-          <div class="h-4 w-px bg-[#1F1F23] hidden @5xl:block"></div>
-        </div>
-      </div>
-
-      <div id="canvas-viewport" class="relative flex-1 overflow-hidden select-none cursor-grab">
-        <div id="canvas-world" data-style="transform:translate3d(${appState.pan.x}px, ${appState.pan.y}px, 0) scale(${appState.zoom});transform-origin:0 0" class="absolute inset-0 will-change-transform">
-          <svg width="2200" height="1400" class="pointer-events-none absolute top-0 left-0 overflow-visible">${edgesSvg}</svg>
-          ${nodesHtml}${talkButtons.join("")}
-        </div>
-
-        <div data-canvas-hud="true" class="pointer-events-auto absolute bottom-4 left-4 z-20 flex max-w-[calc(100%-14rem)] flex-col gap-2 overflow-hidden">
-          ${selectedBar}
-          <div class="flex items-center gap-2 rounded-[6px] border border-[#1F1F23] bg-[#111113]/95 px-3 py-2">
-            <span class="font-pixel text-[9px] uppercase tracking-wider text-[#71717A]">Queue</span>
-            <span class="h-3 w-px bg-[#1F1F23]"></span>
-            ${queuePills}
-          </div>
-        </div>
-
-        <div data-canvas-hud="true" class="pointer-events-auto absolute right-4 bottom-4 z-20 flex items-center gap-1 rounded-[6px] border border-[#1F1F23] bg-[#111113] p-1">
-          <button type="button" data-action="zoom-out" class="flex h-7 w-7 items-center justify-center rounded-[4px] text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5]" aria-label="Zoom out"><i data-lucide="zoom-out" class="h-3.5 w-3.5"></i></button>
-          <span id="zoom-readout" class="w-11 text-center font-mono text-[11px] text-[#E4E4E7]">${Math.round(appState.zoom * 100)}%</span>
-          <button type="button" data-action="zoom-in" class="flex h-7 w-7 items-center justify-center rounded-[4px] text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5]" aria-label="Zoom in"><i data-lucide="zoom-in" class="h-3.5 w-3.5"></i></button>
-          <div class="mx-0.5 h-4 w-px bg-[#1F1F23]"></div>
-          <button type="button" data-action="fit-view" class="flex h-7 items-center gap-1 rounded-[4px] px-2 text-[11px] text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5]"><i data-lucide="maximize-2" class="h-3 w-3"></i><span>Fit</span></button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  attachCanvasPanZoom();
 }
 
+const officePage = createOffice({
+  ...{ api, openChat, refresh },
+  redraw: renderAll,
+  planModeOf: (id) => appState.planModes.get(id),
+  isUnseen: notices.isUnseen,
+  openStep: ({ run, card, chatId }) => showNews({ chatId, runId: run.id, taskId: card.id }),
+});
+
+function renderOffice() {
+  const { runs, chats, busy, isLoaded } = appState;
+  keepFocus("screen-mount", () =>
+    officePage.draw(document.getElementById("screen-mount"), { runs, chats, busy, isLoaded }),
+  );
+}
+
+function renderDecisions() {
+  keepFocus("screen-mount", () => decisions.draw(document.getElementById("screen-mount")));
+}
+
+// `state`: for the sign before a chat or a step. The groups stay in this order.
 function getCommandItems() {
   const run = getActiveRun();
+  const goTo = (id) => {
+    if (appState.screen === "work") showBoard();
+    renderAll();
+    showTask(id);
+  };
   const all = [
+    { group: "Start", label: "New chat", icon: "plus", exec: () => navigate("home") },
     {
-      id: "nav-home",
-      group: "Navigation",
-      label: "New chat (Home)",
-      hint: "Screen",
-      exec: () => navigate("home"),
-    },
-    {
-      id: "talk-new",
-      group: "Navigation",
-      label: "Just chat (nothing is built)",
-      hint: "Screen",
+      group: "Start",
+      label: "Just talk with one AI",
+      icon: "message-square",
+      hint: "Nothing is built",
       exec: () => justChat.openNew(),
     },
-    ...justChat.list().map((talk) => ({
-      id: "talk-" + talk.id,
-      group: "Just chat",
-      label: shortTitle(talk.title),
-      hint: timeAgo(talk.createdAt),
-      exec: () => justChat.show(talk.id),
-    })),
-    ...appState.chats.map((c) => ({
-      id: "chat-" + c.id,
-      group: "Chats",
-      label: shortTitle(c.title),
-      hint: timeAgo(c.createdAt),
-      exec: () => openChat(c.id),
-    })),
-    ...runsWithoutChat(appState.chats, appState.runs).map((r) => ({
-      id: "run-" + r.id,
-      group: "Earlier runs",
-      label: r.title,
-      hint: r.createdAt,
-      exec: () => {
-        openRun(r.id);
-      },
-    })),
-    ...(run ? run.tasks : []).map((t) => ({
-      id: "task-" + t.id,
-      group: "Agents",
-      label: `${t.agentLabel}: ${t.title}`,
-      hint: t.state,
-      exec: () => {
-        appState.selectedTaskId = t.id;
-        if (appState.layout === "chat") appState.layout = "both";
-        navigate("work");
-      },
-    })),
     {
-      id: "connect",
-      group: "Preferences",
-      label: "Connect your AI",
-      hint: "",
-      exec: () => openConnect(),
+      group: "Start",
+      label: "Canvas",
+      icon: "workflow",
+      hint: "The steps as a picture",
+      exec: () => openCanvas(),
     },
     {
-      id: "toggle-motion",
-      group: "Preferences",
-      label: appState.reducedMotion ? "Enable animations" : "Enable reduced motion",
-      hint: "A11y",
+      group: "Start",
+      label: "Office",
+      icon: "building-2",
+      hint: "Everybody at work",
+      exec: () => navigate("office"),
+    },
+    {
+      group: "Start",
+      label: "Decisions",
+      icon: "scroll-text",
+      hint: "Who decided what, and why",
+      exec: () => navigate("decisions"),
+    },
+    ...(run?.plan.status === "approved" && ["work", "canvas"].includes(appState.screen)
+      ? [
+          {
+            group: "Steps of this plan",
+            label: "How it went",
+            icon: "activity",
+            hint: "Time, usage and what was sent back",
+            exec: () => openReport(run.id),
+          },
+        ]
+      : []),
+    ...(run && ["work", "canvas"].includes(appState.screen) ? run.tasks : []).map((card) => ({
+      group: "Steps of this plan",
+      label: headingOf(card.title).title,
+      state: card.state,
+      hint: card.agentLabel,
+      exec: () => goTo(card.id),
+    })),
+    ...chatCommands(
+      [
+        ...appState.chats.map((chat) => ({
+          group: "Chats",
+          label: shortTitle(chat.title),
+          state: chatState(chat, appState.runs),
+          hint: timeAgo(chat.createdAt),
+          exec: () => openChat(chat.id),
+          pinned: chat.pinned,
+          archived: chat.archived,
+        })),
+        ...justChat.list().map((talk) => ({
+          group: "Just talk",
+          label: shortTitle(talk.title),
+          state: null,
+          hint: timeAgo(talk.createdAt),
+          exec: () => justChat.show(talk.id),
+          pinned: talk.pinned,
+          archived: talk.archived,
+        })),
+      ],
+      appState.commandQuery,
+    ),
+    ...runsWithoutChat(appState.chats, appState.runs).map((old) => ({
+      group: "Earlier work",
+      label: old.title,
+      state: summaryState(old),
+      hint: old.createdAt,
+      exec: () => openRun(old.id),
+    })),
+    { group: "Settings", label: "Settings", icon: "settings", exec: () => openSettings() },
+    { group: "Settings", label: "Connect your AI", icon: "plug", exec: () => openConnect() },
+    { group: "Settings", label: "Keyboard shortcuts", icon: "keyboard", exec: () => openKeys() },
+    {
+      group: "Settings",
+      label: appState.reducedMotion ? "More motion" : "Less motion",
+      icon: "activity",
       exec: () => toggleReducedMotion(),
     },
+    ...LOOKS.filter(({ choice }) => choice !== chosenLook()).map(({ choice, command, also, icon }) => ({
+      group: "Settings",
+      label: command,
+      also,
+      icon,
+      exec: () => chooseLook(choice),
+    })),
+    {
+      group: "Settings",
+      label: "Open Studio",
+      icon: "arrow-up-right",
+      hint: "The other page of this app",
+      exec: () => goToOtherPage(STUDIO),
+    },
   ];
-  const q = appState.commandQuery.trim().toLowerCase();
-  return q ? all.filter((i) => i.label.toLowerCase().includes(q) || i.group.toLowerCase().includes(q)) : all;
+  const wanted = appState.commandQuery.trim().toLowerCase();
+  return all.filter(({ label, group, also = "" }) =>
+    `${group} ${label} ${also}`.toLowerCase().includes(wanted),
+  );
 }
 
 let openDialog = null; // which window is open
@@ -1179,12 +837,14 @@ function renderModals() {
   }
   // Drawing the settings again must not jump back to their top.
   const scrolled = document.getElementById("settings-body")?.scrollTop ?? 0;
+  document.getElementById("modal-mount").classList.toggle("is-opening", before === null && dialog !== null);
   keepFocus("modal-mount", drawModals);
   const settings = document.getElementById("settings-body");
   if (settings !== null && before === dialog) {
     applyStyles(document.getElementById("modal-mount")); // its size decides how far it can scroll
     settings.scrollTop = scrolled;
   }
+  if (before !== dialog) renderToast();
   if (before !== null && dialog === null) {
     shell.inert = false;
     giveFocusBack();
@@ -1203,35 +863,23 @@ function drawModals() {
   if (appState.commandOpen) {
     const items = getCommandItems();
     if (appState.commandCursor >= items.length) appState.commandCursor = Math.max(0, items.length - 1);
-    const rows =
-      items.length === 0
-        ? '<div class="py-8 text-center text-xs text-[#71717A]">No matching commands.</div>'
-        : items
-            .map(
-              (item, idx) => `
-          <button type="button" data-action="run-command" data-cmd-index="${idx}" class="flex w-full items-center justify-between rounded-[4px] px-3 py-2 text-left text-xs transition-colors ${idx === appState.commandCursor ? "bg-[#8B5CF6]/15 text-[#F4F4F5]" : "text-[#A1A1AA] hover:bg-[#18181B]"}">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="font-mono text-[10px] text-[#52525B] w-24 shrink-0 truncate">${escapeHtml(item.group)}</span>
-              <span class="truncate">${escapeHtml(item.label)}</span>
-            </div>
-            <span class="font-mono text-[10px] text-[#71717A] shrink-0">${escapeHtml(item.hint)}</span>
-          </button>
-        `,
-            )
-            .join("");
-
+    const rows = items.map((item, index) => {
+      const isNewGroup = item.group !== items[index - 1]?.group;
+      return `${isNewGroup ? `<h3 class="side-title">${escapeHtml(item.group)}</h3>` : ""}<button type="button" data-action="run-command" data-cmd-index="${index}" tabindex="-1" class="row min-h-9 ${index === appState.commandCursor ? "is-on" : ""}">${item.state === undefined ? `<i data-lucide="${item.icon ?? "chevron-right"}"></i>` : tileSign(item.state === null ? "talk" : signOf(item.state))}<span class="min-w-0 flex-1 truncate">${escapeHtml(item.label)}</span><span class="shrink-0 text-xs text-faint">${escapeHtml(item.hint ?? "")}</span></button>`;
+    });
+    // It opens at once: who uses the keyboard is in a hurry.
     mount.innerHTML = `
-      <div data-action="close-modals" class="fixed inset-0 z-50 flex items-start justify-center bg-black/75 pt-[14vh] px-4" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="Command menu">
-        <div data-stop-prop="true" class="w-full max-w-lg overflow-hidden rounded-[6px] border border-[#27272A] bg-[#111113] shadow-2xl">
-          <div class="flex items-center gap-2.5 border-b border-[#1F1F23] px-3.5 py-2.5">
-            <i data-lucide="command" class="h-4 w-4 text-[#8B5CF6]"></i>
-            <input id="cmd-input" value="${escapeHtml(appState.commandQuery)}" placeholder="Jump to a chat or an agent..." class="w-full bg-transparent text-sm text-[#F4F4F5] placeholder-[#52525B] focus:outline-none" />
-            <kbd class="rounded-[4px] border border-[#27272A] bg-[#0A0A0B] px-1.5 py-0.5 font-mono text-[10px] text-[#71717A]">ESC</kbd>
+      <div data-action="close-modals" class="backdrop items-start pt-[14vh]" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="Search">
+        <div data-stop-prop="true" class="window max-w-xl">
+          <div class="flex items-center gap-3 border-b border-line px-4">
+            <i data-lucide="search" class="h-4 w-4 shrink-0 text-faint"></i>
+            <input id="cmd-input" value="${escapeHtml(appState.commandQuery)}" placeholder="Go to a chat, a step or a setting" aria-label="Search" class="h-13 w-full bg-transparent text-[15px] text-bright placeholder:text-faint focus:outline-none" />
           </div>
-          <div id="cmd-list" class="max-h-[340px] overflow-y-auto p-1.5">${rows}</div>
+          <div id="cmd-list" class="max-h-[min(420px,56vh)] overflow-y-auto p-2">${rows.length === 0 ? '<p class="py-10 text-center text-ui text-faint">Nothing has that name.</p>' : rows.join("")}</div>
         </div>
       </div>
     `;
+    document.querySelector("#cmd-list .is-on")?.scrollIntoView({ block: "nearest" });
 
     const inp = document.getElementById("cmd-input");
     if (inp) {
@@ -1269,27 +917,24 @@ function drawModals() {
   if (appState.settingsOpen) {
     const isConnect = appState.settingsPage === "connect";
     const isConnectors = isConnect || appState.settingsPage === "connectors";
-    const title = isConnect ? "Connect your AI" : "Control room settings";
+    const title = isConnect ? "Connect your AI" : "Settings";
     const name = isConnect ? "connect" : "settings";
     mount.innerHTML = `
-      <div data-action="close-modals" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="${isConnect ? title : "Settings"}">
-        <div data-stop-prop="true" data-window="${name}" data-style="${modalStyle(name)}" class="relative flex max-h-[92vh] w-full ${isConnectors ? "max-w-2xl" : "max-w-md"} flex-col overflow-hidden rounded-[6px] border border-[#27272A] bg-[#111113] py-5 shadow-2xl">${modalHandles(name)}
-          <div class="mx-5 flex items-center justify-between border-b border-[#1F1F23] pb-3">
-            <h2 class="text-sm font-medium text-[#F4F4F5]">${title}</h2>
-            <button type="button" data-action="close-modals" class="rounded-[4px] p-1 text-[#71717A] hover:bg-[#18181B] hover:text-[#F4F4F5]" aria-label="${isConnect ? "Close" : "Close settings"}">
-              <i data-lucide="x" class="h-4 w-4"></i>
-            </button>
-          </div>
-          ${isConnect ? "" : settingsTabs()}
-          <div id="settings-body" class="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto px-5">${isConnectors ? connectors.html() : generalSettings()}</div>
-          <div class="mx-5 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-[#1F1F23] pt-3">
-            ${isConnect ? connectors.foot() : `<button type="button" data-action="close-modals" class="rounded-[5px] bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#A78BFA]">Done</button>`}
-          </div>
+      <div data-action="close-modals" class="backdrop" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="${title}">
+        <div data-stop-prop="true" data-window="${name}" data-style="${modalStyle(name)}" class="window ${isConnectors ? "max-w-2xl" : "max-w-xl"}">${modalHandles(name)}
+          <header class="window-head">
+            <h2>${title}</h2>
+            ${isConnect ? "" : settingsTabs()}
+            <span class="grow"></span>
+            <button type="button" data-action="close-modals" class="icon-btn" aria-label="${isConnect ? "Close" : "Close settings"}"><i data-lucide="x"></i></button>
+          </header>
+          <div id="settings-body" class="window-body">${isConnectors ? connectors.html() : (SETTINGS_PAGES[appState.settingsPage] ?? generalSettings)()}</div>
+          ${isConnect ? `<footer class="window-foot">${connectors.foot()}</footer>` : ""}
         </div>
       </div>
     `;
     if (isConnectors) connectors.attach();
-    else {
+    else if (appState.settingsPage === "general") {
       attachLimits();
       document.getElementById("agents-at-once")?.addEventListener("change", (e) => {
         void setAgentsAtOnce(settingFrom(e.target.value));
@@ -1302,179 +947,102 @@ function drawModals() {
 }
 
 const settingsTabs = () =>
-  `<div role="tablist" aria-label="Settings pages" class="mx-5 mt-3 flex gap-1.5">${[
+  `<div role="tablist" aria-label="Settings pages" class="seg">${[
     ["general", "General"],
     ["connectors", "Connectors"],
+    ["keys", "Shortcuts"],
+    ["about", "About"],
   ]
-    .map(([page, label]) => {
-      const isOn = appState.settingsPage === page;
-      return `<button type="button" role="tab" aria-selected="${isOn}" data-action="settings-page" data-page="${page}" class="rounded-[4px] border px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${isOn ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#C4B5FD]" : "border-[#27272A] bg-[#18181B] text-[#A1A1AA] hover:text-[#F4F4F5]"}">${label}</button>`;
-    })
+    .map(
+      ([page, label]) =>
+        `<button type="button" role="tab" aria-selected="${appState.settingsPage === page}" data-action="settings-page" data-page="${page}">${label}</button>`,
+    )
     .join("")}</div>`;
 
+const keysHtml = () =>
+  [...new Set(SHORTCUTS.map(({ group }) => group))]
+    .map((group) => {
+      const rows = SHORTCUTS.filter((one) => one.group === group).map(
+        ({ keys, text }) =>
+          `<div class="key-row"><dt>${text}</dt><dd>${keyNames(keys, isMac())
+            .map((key) => `<kbd class="key">${key}</kbd>`)
+            .join("")}</dd></div>`,
+      );
+      return `<h3 class="key-title">${group}</h3><dl>${rows.join("")}</dl>`;
+    })
+    .join("");
+
+const SETTINGS_PAGES = { keys: keysHtml, about: aboutHtml };
+
+const lookSwitch = () =>
+  `<div role="group" aria-label="Look" class="seg">${LOOKS.map(
+    ({ choice, label }) =>
+      `<button type="button" data-action="set-look" data-choice="${choice}" aria-pressed="${chosenLook() === choice}">${label}</button>`,
+  ).join("")}</div>`;
+
 const generalSettings = () => `
-            <div class="flex items-center justify-between rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] px-3 py-2.5">
-              <div>
-                <div class="text-xs font-medium text-[#F4F4F5]">Reduced motion</div>
-                <div class="text-[11px] text-[#71717A]">Freezes pixel wave, grid glow, and mascot loops</div>
-              </div>
-              <button type="button" role="switch" aria-checked="${appState.reducedMotion}" data-action="toggle-reduced-motion" class="rounded-[4px] border px-2.5 py-1 text-xs font-medium transition-colors ${appState.reducedMotion ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#C4B5FD]" : "border-[#27272A] bg-[#18181B] text-[#A1A1AA]"}">${appState.reducedMotion ? "On" : "Off"}</button>
-            </div>
-            ${
-              appState.approvalMode === null
-                ? ""
-                : `<div class="flex items-center justify-between gap-3 rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] px-3 py-2.5">
-              <div>
-                <div class="text-xs font-medium text-[#F4F4F5]">Finished steps</div>
-                <div class="text-[11px] text-[#71717A]">Auto: the Lead approves them, and asks you when it is unsure. Manual: you approve each one. The last OK into your project is always yours.</div>
-              </div>
-              ${renderApprovalSwitch()}
-            </div>`
-            }
-            ${agentsHtml(appState.agentsAtOnce, Boolean(appState.allowance?.pause))}
-            ${limitsHtml(appState.limits, appState.allowance)}`;
+  ${
+    appState.approvalMode === null
+      ? ""
+      : settingRow(
+          "Finished steps",
+          "Auto: the Lead approves them, and asks you when it is unsure. Manual: you approve each one. The last OK into your project is always yours.",
+          renderApprovalSwitch(),
+        )
+  }
+  ${
+    appState.autoPick === null
+      ? ""
+      : settingRow(
+          "Pick the AI for each step automatically",
+          "Small steps go to a small AI and heavy ones to a strong one. A step that does not get through is handed to a stronger one. Only AIs you switched on.",
+          `<button type="button" role="switch" aria-checked="${appState.autoPick}" aria-label="Pick the AI for each step automatically" data-action="toggle-auto-pick" class="switch"></button>`,
+        )
+  }
+  ${agentsHtml(appState.agentsAtOnce, Boolean(appState.allowance?.pause))}
+  ${limitsHtml(appState.limits, appState.allowance)}
+  ${notices.settingHtml()}
+  ${settingRow("Look", "Dark, light, or as your computer has it.", lookSwitch())}
+  ${settingRow(
+    "Less motion",
+    "Nothing slides or shimmers. Colours still say how it is.",
+    `<button type="button" role="switch" aria-checked="${appState.reducedMotion}" aria-label="Less motion" data-action="toggle-reduced-motion" class="switch"></button>`,
+  )}
+  ${settingRow(
+    "Studio",
+    "The other page of this app. It shows the same work in another look.",
+    `<a href="${STUDIO}" data-other-page class="btn btn-sm">Open Studio</a>`,
+  )}`;
 
 function renderToast() {
   const mount = document.getElementById("toast-mount");
-  if (!appState.toast) {
-    mount.innerHTML = "";
+  // News must not lie over the buttons of a window. The sidebar still marks it.
+  const isWindowOpen = appState.commandOpen || appState.settingsOpen || appState.panel !== null;
+  if (!appState.toast || (appState.toastFor !== null && isWindowOpen)) {
+    draw(mount, "");
     return;
   }
-  mount.innerHTML = `
-    <div role="status" aria-live="polite" class="flex max-w-sm items-center gap-2 break-words rounded-[5px] border border-[#8B5CF6]/50 bg-[#111113] px-3 py-2 text-xs text-[#F4F4F5] shadow-xl">
-      <span class="h-2 w-2 shrink-0 bg-[#8B5CF6]"></span>
-      <span class="min-w-0">${escapeHtml(appState.toast)}</span>
-    </div>
-  `;
-}
-
-function triggerScreenDissolve() {
-  if (isReducedMotion()) return;
-  const el = document.getElementById("screen-dissolve");
-  el.innerHTML = renderDissolveGrid(12, 8);
-  applyStyles(el);
-  el.classList.remove("hidden");
-  setTimeout(() => {
-    el.classList.add("hidden");
-    el.innerHTML = "";
-  }, 320);
-}
-
-function navigate(nextScreen) {
-  if (appState.screen !== nextScreen) {
-    triggerScreenDissolve();
-    appState.screen = nextScreen;
-  }
-  renderAll();
-}
-
-function applyCanvasTransform() {
-  const world = document.getElementById("canvas-world");
-  if (world) {
-    world.style.transform = `translate3d(${appState.pan.x}px, ${appState.pan.y}px, 0) scale(${appState.zoom})`;
-  }
-  const readout = document.getElementById("zoom-readout");
-  if (readout) {
-    readout.textContent = Math.round(appState.zoom * 100) + "%";
-  }
-}
-
-function attachCanvasPanZoom() {
-  const vp = document.getElementById("canvas-viewport");
-  if (!vp) return;
-
-  vp.addEventListener("pointerdown", (e) => {
-    if (e.target.closest('[data-node-card="true"]') || e.target.closest('[data-canvas-hud="true"]')) return;
-    appState.isPanning = true;
-    vp.classList.remove("cursor-grab");
-    vp.classList.add("cursor-grabbing");
-    appState.panStart = {
-      x: e.clientX,
-      y: e.clientY,
-      originX: appState.pan.x,
-      originY: appState.pan.y,
-    };
-    vp.setPointerCapture(e.pointerId);
-  });
-
-  vp.addEventListener("pointermove", (e) => {
-    if (!appState.isPanning) return;
-    appState.pan.x = appState.panStart.originX + (e.clientX - appState.panStart.x);
-    appState.pan.y = appState.panStart.originY + (e.clientY - appState.panStart.y);
-    applyCanvasTransform();
-  });
-
-  const endPan = () => {
-    if (!appState.isPanning) return;
-    appState.isPanning = false;
-    vp.classList.remove("cursor-grabbing");
-    vp.classList.add("cursor-grab");
-  };
-  vp.addEventListener("pointerup", endPan);
-  vp.addEventListener("pointercancel", endPan);
-
-  vp.addEventListener(
-    "wheel",
-    (e) => {
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.07 : 0.93;
-      appState.zoom = Number(Math.max(0.5, Math.min(1.5, appState.zoom * factor)).toFixed(2));
-      applyCanvasTransform();
-    },
-    { passive: false },
+  draw(
+    mount,
+    `<div role="status" aria-live="polite" class="toast"><span class="toast-tile"></span><span class="min-w-0">${escapeHtml(appState.toast)}</span>${appState.toastFor === null ? "" : '<button type="button" data-action="show-news" class="btn btn-sm">Show</button>'}</div>`,
   );
 }
 
-function fitCanvasView() {
-  const vp = document.getElementById("canvas-viewport");
-  const run = getActiveRun();
-  if (!vp || !run || run.tasks.length === 0) {
-    appState.pan = { x: 24, y: 18 };
-    appState.zoom = 0.9;
-    applyCanvasTransform();
-    return;
-  }
-  const maxCol = Math.max(...run.tasks.map((t) => t.column));
-  const maxRow = Math.max(...run.tasks.map((t) => t.row));
-  const contentW = CANVAS_ORIGIN_X * 2 + (maxCol + 1) * NODE_WIDTH + maxCol * COL_GAP;
-  const contentH = CANVAS_ORIGIN_Y * 2 + (maxRow + 1) * NODE_HEIGHT + maxRow * ROW_GAP;
-  const availW = vp.clientWidth - 40;
-  const availH = vp.clientHeight - 100;
-  // Next to the chat there is less room, so it may get smaller than the zoom buttons go.
-  const nextZoom = Math.max(0.35, Math.min(1.05, Math.min(availW / contentW, availH / contentH)));
-  appState.zoom = Number(nextZoom.toFixed(2));
-  appState.pan = {
-    x: Math.max(16, Math.round((vp.clientWidth - contentW * appState.zoom) / 2)),
-    y: 16,
-  };
-  applyCanvasTransform();
+function navigate(nextScreen) {
+  appState.screen = nextScreen;
+  renderAll();
 }
 
 // ---------------------------------------------------------------------------------------------
 // The review window: the plan, the change of one task, or the whole plan before it goes into main.
 // ---------------------------------------------------------------------------------------------
+// What gives work up stands back beside the others.
+const QUIET = ["reject", "drop", "discard"];
 const panelButton = (op, label, isMain = false, isOff = false) =>
-  `<button type="button" data-action="panel-action" data-op="${op}" ${isOff || appState.panel.isSending ? "disabled" : ""} class="${isMain ? MAIN_BUTTON : BUTTON}">${label}</button>`;
-function diffLines(text) {
-  return text
-    .split("\n")
-    .map((line) => {
-      const color = line.startsWith("@@")
-        ? "text-[#A78BFA]"
-        : /^(?:diff |index |\+\+\+|---)/.test(line)
-          ? "text-[#71717A]"
-          : line.startsWith("+")
-            ? "text-[#4ADE80]"
-            : line.startsWith("-")
-              ? "text-[#F87171]"
-              : "";
-      return `<span class="${color}">${escapeHtml(line)}</span>`;
-    })
-    .join("\n");
-}
+  `<button type="button" data-action="panel-action" data-op="${op}" ${isOff || appState.panel.isSending ? "disabled" : ""} class="${isMain ? MAIN_BUTTON : QUIET.includes(op) ? "btn btn-quiet" : BUTTON}">${label}</button>`;
 
 const noteBox = () =>
-  `<textarea id="panel-note" rows="3" maxlength="2000" aria-label="Note for the agent" placeholder="What should the agent do differently?" class="w-full resize-none rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] p-3 text-xs text-[#F4F4F5] placeholder-[#52525B] focus:border-[#8B5CF6]/60 focus:outline-none">${escapeHtml(appState.panel.note)}</textarea>`;
+  `<textarea id="panel-note" rows="3" maxlength="2000" aria-label="Note for the agent" placeholder="What should the agent do differently?" class="field field-area">${escapeHtml(appState.panel.note)}</textarea>`;
 
 // What is typed stays, also when its window is closed by mistake.
 const questionKey = ({ card, planId }) => card?.id ?? planId;
@@ -1503,16 +1071,18 @@ const giveWindow = createGiveWindow({
   toast: (data) => showWarning({ data }),
 });
 
+const diffView = createDiffView({ getPanel: () => appState.panel, redraw: showModals });
+
 // The Lead answers in the chat, where the user can go on asking. Plans from before the chat have none.
 function askBox(planId) {
   if (chatOf(planId) === undefined) return "";
   return `
     ${heading("Not sure? Ask the Lead")}
-    <div class="flex items-end gap-2">
-      <textarea id="panel-question" rows="1" maxlength="1000" aria-label="Question for the Lead" placeholder="Leave it empty and the Lead explains it in plain words" class="min-h-9 w-full resize-y rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] px-3 py-2 text-xs text-[#F4F4F5] placeholder-[#71717A] focus:border-[#8B5CF6]/60 focus:outline-none">${escapeHtml(appState.questions.get(questionKey(appState.panel)) ?? "")}</textarea>
-      <button type="button" data-action="ask-lead" ${appState.panel.isSending ? "disabled" : ""} class="${BUTTON} h-9 shrink-0">Ask the Lead</button>
+    <div class="ask-line">
+      <textarea id="panel-question" rows="1" maxlength="1000" aria-label="Question for the Lead" placeholder="Leave it empty and the Lead explains it in plain words" class="field field-area">${escapeHtml(appState.questions.get(questionKey(appState.panel)) ?? "")}</textarea>
+      <button type="button" data-action="ask-lead" ${appState.panel.isSending ? "disabled" : ""} class="${BUTTON}">Ask the Lead</button>
     </div>
-    ${appState.panel.askProblem ? `<p id="ask-problem" role="alert" class="mt-1.5 text-xs text-[#F87171]">${escapeHtml(appState.panel.askProblem)}</p>` : ""}`;
+    ${appState.panel.askProblem ? `<p id="ask-problem" role="alert" class="field-problem">${escapeHtml(appState.panel.askProblem)}</p>` : ""}`;
 }
 
 async function askLead() {
@@ -1547,7 +1117,7 @@ async function askLead() {
   appState.questions.delete(questionKey(panel));
   if (!isOpen) return showToast("The Lead has your question. Its answer comes in the chat.");
   closeModals();
-  if (appState.activeChatId !== chat.id) openChat(chat.id);
+  if (appState.activeChatId !== chat.id || appState.screen !== "work") openChat(chat.id);
   if (appState.layout === "agents") appState.layout = "both";
   renderAll();
   await refresh();
@@ -1555,29 +1125,33 @@ async function askLead() {
 }
 
 // A long change is not shown whole. A file without any room in it is then at least named.
-const changeHtml = ({ text, cutFiles, files, moreFiles }) => `
+const changeHtml = (panel) => {
+  const { cutFiles, files, moreFiles } = panel.difference;
+  return `
   ${cutFiles > 0 ? heading("Changed files") + list(files, moreFiles) : ""}
-  ${heading("What changes")}${pre(diffLines(text))}`;
+  ${heading("What changes")}${diffView.html(panel)}`;
+};
 
 // `said`: from checksChanged, or null. "Passed" is all the user would see otherwise.
 const checksBox = (said) =>
   said === null
     ? ""
-    : `<div data-checks-changed class="mt-4 rounded-[5px] border border-[#F59E0B]/60 bg-[#F59E0B]/12 p-3">
-      <h3 class="flex items-center gap-2 text-[13px] font-medium text-[#FBBF24]"><i data-lucide="alert-triangle" class="h-4 w-4 shrink-0"></i>The checks themselves were changed</h3>
-      <p class="mt-1.5 mb-2 text-xs leading-relaxed text-[#FDE68A]">${escapeHtml(said.text)}</p>
+    : `<div data-checks-changed class="note note-warn">
+      <h3 class="note-title"><i data-lucide="alert-triangle"></i>The checks themselves were changed</h3>
+      <p>${escapeHtml(said.text)}</p>
       ${list(said.files, 0)}
     </div>`;
 
 // A step that is part of the plan already: only to look at.
-function changePanel({ live, difference, plan }) {
+function changePanel(panel) {
+  const { live, difference, plan } = panel;
   const main = plan.final?.branch ?? "main";
   return {
     body: `
-      <p class="mt-4 text-xs text-[#D4D4D8]">${acceptedBy(live)}.</p>
+      ${say(`${acceptedBy(live)}.`)}
       ${checksBox(checksOfStep(live))}
       ${changeWarnings(difference).map(warning).join("")}
-      ${changeHtml(difference)}`,
+      ${changeHtml(panel)}`,
     note:
       plan.final?.state === "merged"
         ? `You can only look at this. It is in ${main}.`
@@ -1589,8 +1163,8 @@ function changePanel({ live, difference, plan }) {
 // The Lead's reason can be long and have several lines.
 const whyHtml = ({ asks, statusLine }) =>
   asks
-    ? `<div class="mt-4 rounded-[5px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 p-3"><h3 class="mb-1 text-xs font-medium text-[#FBBF24]">Why you decide this one</h3><p class="text-[13px] leading-relaxed break-words whitespace-pre-wrap text-[#F4F4F5]">${escapeHtml(asks)}</p></div>`
-    : `<p class="mt-4 text-xs text-[#D4D4D8]">${escapeHtml(statusLine)}</p>`;
+    ? `<div class="note note-warn"><h3 class="note-title">Why you decide this one</h3><p class="whitespace-pre-wrap">${escapeHtml(asks)}</p></div>`
+    : say(statusLine);
 
 function workPanel(panel) {
   const { card, live, difference, planId, isOver, loadProblem } = panel;
@@ -1612,11 +1186,11 @@ function workPanel(panel) {
       ${warnings.map(warning).join("")}
       ${answersHtml(stepAnswers(live, difference.files.length + difference.moreFiles, warnings.length > 0))}
       ${askBox(planId)}
-      ${fold(panel, "technical", "Technical details: every line that changes", changeHtml(difference), needsLook)}
+      ${fold(panel, "technical", "Technical details: every line that changes", changeHtml(panel), needsLook || diffView.hasNotes(panel))}
       ${heading("Send back with a note")}
       ${noteBox()}`,
     note: "Approving does not touch your project yet.",
-    buttons: panelButton("send-back", "Send back") + panelButton("approve-work", "Approve", true),
+    buttons: diffView.sendButton(panel, panelButton) + panelButton("approve-work", "Approve", true),
   };
 }
 
@@ -1626,15 +1200,15 @@ function talkPanel({ runId, talkKey }) {
   const talk = run && talksOf(run).find(({ key }) => key === talkKey);
   const messages = (talk?.messages ?? []).map(
     (message) => `
-      <li class="rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B] p-3">
-        <div class="flex items-center justify-between gap-3 text-[11px]"><span class="font-medium text-[#5EEAD4]">${escapeHtml(headline(run, message))}</span><span class="shrink-0 text-[#71717A]">${escapeHtml(timeAgo(message.timestamp))}</span></div>
-        <p class="mt-1.5 text-[13px] leading-relaxed break-words whitespace-pre-wrap text-[#E4E4E7]">${escapeHtml(message.text)}</p>
-        ${replyLine(message) === null ? "" : `<p class="mt-1.5 text-[11px] text-[#A1A1AA]">${escapeHtml(replyLine(message))}</p>`}
+      <li class="message">
+        <div class="message-head"><span>${escapeHtml(headline(run, message))}</span><span class="shrink-0">${escapeHtml(timeAgo(message.timestamp))}</span></div>
+        ${say(message.text)}
+        ${replyLine(message) === null ? "" : `<p class="small-print">${escapeHtml(replyLine(message))}</p>`}
       </li>`,
   );
   return {
     title: "Messages between agents",
-    body: `<ul class="mt-4 space-y-2.5">${messages.join("")}</ul>`,
+    body: `<ul class="rows">${messages.join("")}</ul>`,
     note: "Agents can only tell each other things. They cannot approve work or change what another one may do.",
     buttons: "",
   };
@@ -1642,19 +1216,19 @@ function talkPanel({ runId, talkKey }) {
 
 // With Auto on, this is where the user first sees what the Lead accepted.
 const stepLine = ({ id, number, goal, said, canSee, changesChecks }) => `
-  <li class="flex items-center gap-3 px-3 py-2">
-    <span class="w-4 shrink-0 font-mono text-[11px] text-[#71717A]">${number}</span>
-    <div class="min-w-0 flex-1">
-      <div class="text-xs break-words text-[#E4E4E7]">${escapeHtml(shortTitle(goal))}</div>
-      <div class="mt-0.5 text-[11px] text-[#A1A1AA]">${escapeHtml(said)}${changesChecks ? '<span class="text-[#FBBF24]"> · Changed the checks</span>' : ""}</div>
+  <li class="line-step">
+    <span class="step-number">${number}</span>
+    <div class="is-wide">
+      <div class="plan-name">${escapeHtml(shortTitle(goal))}</div>
+      <div class="line-about"><span>${escapeHtml(said)}</span>${changesChecks ? '<span class="text-amber">Changed the checks</span>' : ""}</div>
     </div>
-    ${canSee ? `<button type="button" data-action="open-change" data-task-id="${escapeHtml(id)}" aria-label="See the change of step ${number}" ${appState.panel.isSending ? "disabled" : ""} class="${BUTTON} shrink-0">See the change</button>` : ""}
+    ${canSee ? `<button type="button" data-action="open-change" data-task-id="${escapeHtml(id)}" aria-label="See the change of step ${number}" ${appState.panel.isSending ? "disabled" : ""} class="btn btn-sm btn-quiet">See the change</button>` : ""}
   </li>`;
 
 function stepsHtml(plan) {
   const steps = finalSteps(plan);
   if (steps.length === 0) return "";
-  return `${heading("Steps")}<ol class="divide-y divide-[#1F1F23] rounded-[5px] border border-[#1F1F23] bg-[#0A0A0B]">${steps.map(stepLine).join("")}</ol>`;
+  return `${heading("Steps")}<ol class="rows">${steps.map(stepLine).join("")}</ol>`;
 }
 
 // For someone who wants to see it in git.
@@ -1706,7 +1280,7 @@ function finalPanel(panel) {
       ${isWaiting && contents === null ? warning("Could not list what changes. Close this window and open it again to retry.") : ""}
       ${strangers === null ? "" : warning(strangers)}
       ${answersHtml(planAnswers(plan, final, changed !== null))}
-      ${news === null ? "" : `<p class="mt-3 text-xs leading-relaxed text-[#D4D4D8]">${escapeHtml(news)}</p>`}
+      ${news === null ? "" : say(news)}
       ${final.findings ? heading("What was found") + pre(escapeHtml(final.findings)) : ""}
       ${stepsHtml(plan)}
       ${contents || mainSince?.commits.length > 0 ? fold(panel, "technical", "Technical details: files and commits", contentsHtml(final, main), strangers !== null) : ""}
@@ -1725,6 +1299,9 @@ function finalPanel(panel) {
   };
 }
 
+// Windows with only a few words in them.
+const SLIM = ["secret", "undo", "go-on", "continue", "give", "github", "history", "report"];
+
 function renderPanel(mount) {
   const { panel } = appState;
   if (panel.kind === "undo") readUndo(panel);
@@ -1739,24 +1316,34 @@ function renderPanel(mount) {
     continue: continuePanel,
     talk: talkPanel,
     give: giveWindow.draw,
+    github: github.windowOf,
+    history: decisions.windowOf,
+    log: stepLog.windowOf,
+    report: report.windowOf,
   }[panel.kind];
-  const { title, body, note, buttons, close } = draw(panel, panelButton);
+  const { title: name, body, note, buttons, close } = draw(panel, panelButton);
+  // A step has its name in the first line of its goal.
+  const { title, rest } = panel.kind === "work" ? headingOf(name) : { title: name, rest: "" };
+  const hasFoot = panel.problem || note || close || buttons;
   mount.innerHTML = `
-    <div data-action="close-modals" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="${escapeHtml(title)}">
-      <div data-stop-prop="true" data-window="panel" data-style="${modalStyle("panel")}" class="relative flex max-h-[88vh] w-full max-w-3xl flex-col rounded-[6px] border border-[#27272A] bg-[#111113] shadow-2xl">${modalHandles("panel")}
-        <div class="flex items-center justify-between gap-3 border-b border-[#1F1F23] px-5 py-3">
-          ${panel.back ? `<button type="button" data-action="close-modals" class="${BUTTON} -ml-1.5 inline-flex shrink-0 items-center gap-1"><i data-lucide="chevron-left" class="h-3.5 w-3.5"></i>${panel.backLabel ?? "Back to the whole plan"}</button>` : ""}
-          <h2 class="min-w-0 flex-1 truncate text-sm font-medium text-[#F4F4F5]" title="${escapeHtml(title)}">${escapeHtml(title)}</h2>
-          <button type="button" data-action="close-modals" class="rounded-[4px] p-1 text-[#71717A] hover:bg-[#18181B] hover:text-[#F4F4F5]" aria-label="Close"><i data-lucide="x" class="h-4 w-4"></i></button>
-        </div>
-        <div id="panel-body" class="min-h-0 flex-1 overflow-y-auto px-5 pb-4">${body}</div>
-        <div class="border-t border-[#1F1F23] px-5 py-3">
-          ${panel.problem ? `<p role="alert" class="mb-2 text-xs text-[#F87171]">${escapeHtml(panel.problem)}</p>` : ""}
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <span class="text-[11px] text-[#71717A]">${escapeHtml(note)}</span>
-            <div class="ml-auto flex gap-2">${close ? `<button type="button" data-action="close-modals" class="${BUTTON}">${close}</button>` : ""}${buttons}</div>
-          </div>
-        </div>
+    <div data-action="close-modals" class="backdrop" role="dialog" id="dialog" tabindex="-1" aria-modal="true" aria-label="${escapeHtml(name)}">
+      <div data-stop-prop="true" data-window="panel" data-style="${modalStyle("panel")}" class="window ${SLIM.includes(panel.kind) ? "window-slim" : "window-wide"}">${modalHandles("panel")}
+        <header class="window-head">
+          ${panel.back ? `<button type="button" data-action="close-modals" class="btn btn-sm btn-quiet window-back"><i data-lucide="chevron-left"></i>${panel.backLabel ?? "Back to the whole plan"}</button>` : ""}
+          <h2 title="${escapeHtml(name)}">${escapeHtml(title)}</h2>
+          <span class="grow"></span>
+          <button type="button" data-action="close-modals" class="icon-btn" aria-label="Close"><i data-lucide="x"></i></button>
+        </header>
+        <div id="panel-body" class="window-body">${rest ? `<p class="window-rest" title="${escapeHtml(rest)}">${escapeHtml(rest)}</p>` : ""}${body}</div>
+        ${
+          hasFoot
+            ? `<footer class="window-foot">
+          ${panel.problem ? `<p role="alert" class="note note-bad foot-problem">${escapeHtml(panel.problem)}</p>` : ""}
+          ${note ? `<p class="foot-note">${escapeHtml(note)}</p>` : ""}
+          <div class="foot-buttons">${close ? `<button type="button" data-action="close-modals" class="${BUTTON}">${close}</button>` : ""}${buttons}</div>
+        </footer>`
+            : ""
+        }
       </div>
     </div>`;
   // Drawing it anew must not send a long window back to its top.
@@ -1767,6 +1354,7 @@ function renderPanel(mount) {
   keepFolds(mount, panel);
   planWindow.attach(panel, mount.firstElementChild);
   giveWindow.attach(panel);
+  github.attach(panel);
   document.getElementById("panel-note")?.addEventListener("input", (e) => (panel.note = e.target.value));
   document
     .getElementById("panel-question")
@@ -1962,6 +1550,7 @@ async function panelAction(op) {
   if (panel.kind === "secret") return void sayNotSecret(panel);
   if (panel.kind === "undo") return undoAction(panel, op);
   if (panel.kind === "go-on") return goOn(panel);
+  if (panel.kind === "github") return void github.press(panel);
   if (planWindow.panelAction(panel, op) || giveWindow.panelAction(panel, op)) return;
   const { plan, card, difference } = panel;
   const final = plan?.final;
@@ -1979,12 +1568,9 @@ async function panelAction(op) {
     },
     "approve-work": () => api.send("POST", `/api/tasks/${card.id}/approve`, { commit: difference.commit }),
     "send-back": () =>
-      panel.note.trim() === ""
-        ? { ok: false, error: "Write a note first, so the agent knows what to change." }
-        : api.send("POST", `/api/tasks/${card.id}/send-back`, {
-            commit: difference.commit,
-            note: panel.note,
-          }),
+      diffView.sendBack(panel, (note) =>
+        api.send("POST", `/api/tasks/${card.id}/send-back`, { commit: difference.commit, note }),
+      ),
     "fix-plan": () => api.send("POST", `${planUrl}/fix`, { commit: final.planTip, note: panel.note }),
     merge: () => api.send("POST", `${planUrl}/merge`, { candidate: final.candidate }),
     drop: () => dropPlan(panel.planId, final),
@@ -2032,6 +1618,7 @@ async function taskAction(runId, taskId, op) {
   if (op === "open-change") return openWork(run, card, { isOver: true });
   if (op === "open-final") return openPanel({ kind: "final", plan, planId: plan.id });
   if (op === "open-preview") return openPreview(plan.id);
+  if (op === "open-pr") return github.openPullRequest(plan.id);
   if (op === "give") return giveWindow.open(run.id, taskId);
   if (op === "check-secret") {
     const secrets = liveTask(run.id, taskId)?.secrets;
@@ -2053,6 +1640,7 @@ async function taskAction(runId, taskId, op) {
     ["check-plan", `/api/plans/${plan.id}/check`],
     ["fix-plan", `/api/plans/${plan.id}/fix`],
     ["fix-task", `/api/tasks/${taskId}/fix`],
+    ["go-on-task", `/api/tasks/${taskId}/go-on`],
     ["stop-check-plan", `/api/plans/${plan.id}/stop-check`],
     ["stop-undo", `/api/plans/${plan.id}/undo/stop-check`],
     ...["stop", "retry", "check", "cancel"].map((name) => [name, `/api/tasks/${taskId}/${name}`]),
@@ -2082,13 +1670,23 @@ function dropStalePreview() {
   if (appState.preview !== null && appState.preview.over !== shownKey()) appState.preview = null;
 }
 
+// A preview opens beside the chat of its plan, wherever the button was pressed: in the office, for example.
+function showPlan(planId) {
+  const chatId = chatOf(planId)?.id ?? null;
+  const isOpen = chatId === null ? appState.activeRunId === planId : appState.activeChatId === chatId;
+  if (isOpen) appState.screen = "work";
+  else if (chatId === null) openRun(planId);
+  else openChat(chatId);
+}
+
 // Asks the server each time: it knows the newest version, and starts a preview that has ended again.
 async function openPreview(planId) {
   if (api === null) return;
   closeModals();
+  showPlan(planId);
   const mine = { planId, status: "opening", opened: Date.now(), over: shownKey() };
   appState.preview = mine;
-  if (appState.layout === "chat") appState.layout = "both";
+  showBoard();
   renderAll();
   const reply = await api.send("POST", `/api/plans/${planId}/preview`);
   if (appState.preview !== mine) return; // closed meanwhile, or another one was opened
@@ -2103,7 +1701,6 @@ async function openPreview(planId) {
 function closePreview() {
   appState.preview = null;
   renderAll();
-  setTimeout(fitCanvasView, 20);
 }
 
 const getLook = () => TEMPLATE_LOOKS.find((t) => t.id === appState.team?.templateId) ?? TEMPLATE_LOOKS[0];
@@ -2116,7 +1713,8 @@ function chooseTeam() {
     team: appState.team,
     onTalk() {
       const text = appState.promptText;
-      appState.promptText = "";
+      setPrompt("");
+      composer.move("home", "new");
       justChat.openNew(text);
     },
     onDone(_result, team) {
@@ -2137,7 +1735,8 @@ async function submitGoal() {
   appState.isSubmittingGoal = true;
   appState.homeProblem = null;
   renderAll();
-  const { template, ...team } = teamResult(appState.team);
+  const shaped = appState.team;
+  const { template, ...team } = teamResult(shaped);
   const reply = await api.send("POST", "/api/lead-chats", {
     ...{ text, template, team },
     ...{ planMode: appState.isHomePlanMode, files: files.map(({ id }) => id) },
@@ -2147,8 +1746,9 @@ async function submitGoal() {
     appState.homeProblem = reply.error;
     return renderAll();
   }
-  appState.promptText = "";
+  setPrompt("");
   composer.take("home", files);
+  saveTeam(shaped); // only now: the server refuses a team with a key or a password in it
   appState.team = null;
   appState.isHomePlanMode = false;
   openChat(reply.data.chatId);
@@ -2163,6 +1763,24 @@ const justChat = createJustChat({
   toast: showToast,
   isShown: () => appState.screen === "talk",
   show: () => navigate("talk"),
+});
+
+setupChatMenu({
+  api,
+  toast: showToast,
+  refresh,
+  redraw: () => {
+    renderSidebar();
+    paint();
+  },
+  // What was just put away should not stay open.
+  archived: (kind, id) => {
+    const isOpen =
+      kind === "talk"
+        ? appState.screen === "talk" && justChat.openId() === id
+        : ["work", "canvas"].includes(appState.screen) && appState.activeChatId === id;
+    if (isOpen) navigate("home");
+  },
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -2232,17 +1850,62 @@ async function sendDraft() {
   const text = document.getElementById("chat-input").value.trim();
   const files = [...composer.files()];
   if ((text === "" && files.length === 0) || composer.isUploading()) return;
-  if (isChatLocked() || chat.state === "answering") return;
+  if (isChatLocked()) return;
+  const isLater = chat.state === "answering" || isOnItsWay();
+  if (isLater && !waitWith(id, { text: text || ONLY_FILES, files, planMode: planModeNow() })) return;
   setDraft(id, "");
   composer.take(id, files);
+  if (isLater) return drawChat(true);
   if (await sendChat(text || ONLY_FILES, files)) return;
   setDraft(id, joinDrafts(text, appState.drafts.get(id) ?? ""));
   composer.giveBack(id, files);
 }
 
+// Written while the Lead still answers (waiting.ts).
+const waiting = createWaiting();
+
+function waitWith(id, message) {
+  const all = joinWaiting(waiting.get(id), message);
+  appState.chatProblem = all === null ? "That is too much to wait. Send it after this answer." : null;
+  if (all === null) drawChat();
+  else waiting.put(id, all);
+  return all !== null;
+}
+
+function giveBackWaiting(id) {
+  const message = waiting.take(id);
+  if (message === undefined) return;
+  setDraft(id, joinDrafts(message.text, appState.drafts.get(id) ?? ""));
+  composer.giveBack(id, message.files);
+}
+
+// After each time the chats were loaded. The user can be somewhere else by then.
+async function sendWaiting() {
+  for (const id of waiting.ids()) {
+    const isHere = id === appState.activeChatId;
+    const state = isHere ? appState.chat?.state : appState.chats.find((chat) => chat.id === id)?.state;
+    const next = nextFor(state);
+    if (next === "wait" || (isHere && appState.isSendingChat)) continue;
+    if (next === "give-back") {
+      giveBackWaiting(id);
+      continue;
+    }
+    const message = waiting.take(id);
+    const { text, files, planMode } = message;
+    const body = { text, planMode, files: files.map((file) => file.id) };
+    const send = () => api.send("POST", `/api/lead-chats/${id}/messages`, body);
+    if (isHere) appState.pendingMessage = { chatId: id, text, files };
+    const isSent = isHere ? await chatRequest(send) : (await send()).ok;
+    if (isSent) continue;
+    waiting.put(id, message);
+    giveBackWaiting(id);
+    if (!isHere) showToast("A message that waited could not be sent. It is in its chat again.");
+  }
+}
+
 async function approvePlan(planId, revision) {
   const reply = await api.send("POST", `/api/plans/${planId}/approve`, { revision });
-  // It can be an earlier version, while the canvas shows the newer one that failed.
+  // It can be an earlier version, while the steps shown are of the newer one that failed.
   if (reply.ok && getActiveSummary()?.planIds.includes(planId)) appState.activeRunId = planId;
   const plan = findRun(planId)?.plan;
   return reply.ok || !plan ? reply : { ...reply, error: approvalText(reply, plan) };
@@ -2253,6 +1916,7 @@ async function startPlan(planId, revision) {
   const approved = await approvePlan(planId, revision);
   if (!approved.ok) return approved;
   const started = await api.send("POST", `/api/plans/${planId}/start`);
+  if (started.ok) notices.offer();
   return started.ok ? started : { ok: false, error: `Approved, but not started: ${started.error}` };
 }
 
@@ -2291,12 +1955,19 @@ function chatOp({ op, runId, taskId, revision }) {
   if (op === "show-run") {
     appState.activeRunId = runId;
     appState.preview = null;
-    if (appState.layout === "chat") appState.layout = "both";
-    renderAll();
-    return void setTimeout(fitCanvasView, 20);
+    showBoard();
+    return renderAll();
+  }
+  if (op === "open-report") {
+    return void report.open({
+      dataset: { id: runId, title: shortTitle(findRun(runId)?.title ?? "this job") },
+    });
   }
   void taskAction(runId, taskId, op);
 }
+
+const openReport = (id) =>
+  void report.open({ dataset: { id, title: shortTitle(findRun(id)?.title ?? "this job") } });
 
 function drawChat(toEnd = false) {
   if (appState.screen !== "work" || document.getElementById("chat-items") === null) return;
@@ -2307,13 +1978,18 @@ function drawChat(toEnd = false) {
   const message = isHere ? { text: pendingMessage.text, files: pendingMessage.files } : null;
   const turns = chat?.turns.length ?? 0;
   const items = chat === null ? [] : chatItems(chat, appState.runs);
-  updateChat(withPending(items, turns, message), {
+  const later = waiting.get(appState.activeChatId);
+  const shown = withPending(items, turns, message);
+  if (later !== undefined) shown.push({ kind: "waiting", key: "waiting", ...later });
+  updateChat(shown, {
     toEnd,
-    isAnswering: chat?.state === "answering",
-    isSending: isSendingChat || chat === null,
+    canWait: true,
+    isAnswering: chat?.state === "answering" || message !== null,
+    isSending: (isSendingChat && message === null) || chat === null,
     problem: appState.chatProblem,
     planMode: planModeNow(),
-    canvasRunId: isCanvasShown() ? appState.activeRunId : null,
+    boardRunId: isBoardShown() ? appState.activeRunId : null,
+    guess: (steps) => guessText(appState.usualStep, steps),
     isBusy: (runId, taskId) => isSendingChat || appState.busy.has(`${runId}/${taskId}`),
   });
   paint();
@@ -2328,17 +2004,26 @@ function attachChat() {
   input.addEventListener("input", () => {
     appState.drafts.set(id, input.value);
     fitInput(input);
-    updateSend(appState.isSendingChat || appState.chat === null);
+    updateSend(isChatLocked());
   });
   input.addEventListener("keydown", (e) => {
     // While a word is being composed (for example in Hindi or Japanese), Enter only accepts the word.
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    if (e.isComposing) return;
+    if (!e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      const sent = (appState.chat?.turns ?? []).map(({ text }) => text);
+      const earlier = recall(sent, input.value, e.key);
+      if (earlier !== null) {
+        e.preventDefault();
+        return setDraft(id, earlier);
+      }
+    }
+    if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
     void sendDraft();
   });
 }
 
-// The frame around the chat and the canvas. Made once and then only filled, so the message box, its
+// The frame around the chat and the steps. Made once and then only filled, so the message box, its
 // cursor and the scroll position stay as they are.
 function renderWorkspace() {
   const mount = document.getElementById("screen-mount");
@@ -2350,32 +2035,34 @@ function renderWorkspace() {
         ${
           appState.activeChatId === null
             ? ""
-            : `<section id="chat-pane" data-window="chat" aria-label="Chat" class="flex h-full min-w-0 flex-col border-r border-[#1F1F23] bg-[#0A0A0B]">
-          <div data-drag="move:chat" class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#1F1F23] pr-2 pl-4">
-            <h2 class="text-xs font-medium text-[#A1A1AA]">Chat</h2>
-            <button id="chat-float" type="button" data-action="toggle-float" data-name="chat" class="rounded-[4px] px-2 py-1 text-[11px] font-medium text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5]"></button>
-          </div>
+            : `<section id="chat-pane" data-window="chat" aria-label="Chat" class="chat-pane">
+          <div data-drag="move:chat" class="chat-bar"><h2>Chat</h2></div>
+          <button id="chat-float" type="button" data-action="toggle-float" data-name="chat" class="icon-btn chat-float"></button>
           ${renderChatShell(appState.drafts.get(appState.activeChatId) ?? "")}${floatHandles("chat")}</section>
         <div id="chat-splitter" data-drag="pane:chat" class="tessera-splitter" role="separator" aria-orientation="vertical" aria-label="Width of the chat" tabindex="0"></div>`
         }
-        <section id="canvas-mount" aria-label="Agents" class="h-full min-w-0 flex-1"></section>
+        <section id="board-mount" aria-label="Agents" class="h-full min-w-0 flex-1"></section>
         <section id="preview-mount" data-window="preview" aria-label="Preview" class="hidden h-full min-w-0 flex-1 flex-col"></section>
       </div>`;
     if (appState.activeChatId !== null) attachChat();
   }
   applyLayout();
-  renderCanvas();
+  renderBoard();
   drawChat(isNew);
 }
 
+// In a narrow window there is no room for two things side by side.
+const narrow = window.matchMedia("(max-width: 760px)");
+const layoutNow = () => (narrow.matches && appState.layout === "both" ? "chat" : appState.layout);
+
 // A chat that floats leaves its place to the agents, also when only the chat was asked for.
-const isCanvasShown = () =>
-  (appState.layout !== "chat" || appState.activeChatId === null || isFloating("chat")) &&
-  (appState.preview === null || isFloating("preview") || appState.layout === "chat");
+const isBoardShown = () =>
+  (layoutNow() !== "chat" || appState.activeChatId === null || isFloating("chat")) &&
+  (appState.preview === null || isFloating("preview") || layoutNow() === "chat");
 
 function applyLayout() {
   const pane = document.getElementById("chat-pane");
-  const layout = pane === null ? "agents" : appState.layout;
+  const layout = pane === null ? "agents" : layoutNow();
   const { preview } = appState;
   const previewMount = document.getElementById("preview-mount");
   keepFocus("preview-mount", () => drawPreview(previewMount, preview));
@@ -2384,7 +2071,7 @@ function applyLayout() {
   drawFloat("preview", previewFloats);
   previewMount.classList.toggle("hidden", !isPreviewShown);
   previewMount.classList.toggle("flex", isPreviewShown);
-  document.getElementById("canvas-mount").classList.toggle("hidden", !isCanvasShown());
+  document.getElementById("board-mount").classList.toggle("hidden", !isBoardShown());
   if (pane === null) return;
   const log = document.getElementById("chat-log");
   const top = log.scrollTop;
@@ -2394,10 +2081,20 @@ function applyLayout() {
   pane.classList.toggle("flex-1", layout === "chat" && !floats);
   pane.classList.toggle("shrink-0", isBeside);
   document.getElementById("chat-splitter").classList.toggle("hidden", !isBeside);
-  document.getElementById("chat-float").textContent = floats ? "Put back" : "Pop out";
+  const floatLabel = floats ? "Put the chat back" : "Let the chat float over the page";
+  draw(
+    document.getElementById("chat-float"),
+    `<i data-lucide="${floats ? "minimize-2" : "maximize-2"}"></i><span class="sr-only">${floatLabel}</span>`,
+  );
+  document.getElementById("chat-float").title = floatLabel;
   drawFloat("chat", floats);
   if (isBeside) drawPane("chat");
   if (log.scrollTop !== top) log.scrollTop = top;
+}
+
+// Makes room for the steps, when only the chat is there.
+function showBoard() {
+  if (layoutNow() === "chat") appState.layout = narrow.matches ? "agents" : "both";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2428,7 +2125,7 @@ async function loadChats() {
 const missingPlanIds = (plans) =>
   (getActiveSummary()?.planIds ?? []).filter((id) => !plans.some((plan) => plan.id === id));
 
-// The canvas follows the newest plan of the open chat, until the user picks another one.
+// The steps shown are of the newest plan of the open chat, until the user picks another one.
 let followedPlanId;
 function followNewestPlan() {
   const newest = getActiveSummary()?.planIds.at(-1);
@@ -2447,15 +2144,16 @@ async function loadAgents() {
 
 async function loadPlans() {
   await Promise.all([loadChats(), justChat.load()]);
-  const [plans, allowance, approval, agentsAtOnce] = await Promise.all(
-    ["/api/plans?limit=20", "/api/allowance", "/api/approval", "/api/agents-at-once"].map((path) =>
-      api.get(path),
+  const [plans, allowance, approval, agentsAtOnce, autoPick] = await Promise.all(
+    ["/api/plans?limit=20", "/api/allowance", "/api/approval", "/api/agents-at-once", "/api/auto-pick"].map(
+      (path) => api.get(path),
     ),
   );
   if (!plans.ok) return;
   if (allowance.ok) appState.allowance = allowance.data;
   if (approval.ok) appState.approvalMode = approval.data.mode;
   if (agentsAtOnce.ok) appState.agentsAtOnce = agentsAtOnce.data;
+  if (autoPick.ok) appState.autoPick = autoPick.data.on;
   const older = await Promise.all(
     missingPlanIds(plans.data).map((id) => findRun(id)?.plan ?? api.get(`/api/plans/${id}`)),
   );
@@ -2475,24 +2173,9 @@ async function loadPlans() {
   // During a pause the Lead cannot look either, and it is no use to press Start.
   const leadDecides = appState.approvalMode === "auto" && !appState.allowance?.pause;
   const runs = details.map((plan) => runFromPlan(plan, { leadDecides }));
-  for (const card of runs.flatMap((r) => r.tasks)) flashIfChanged(card);
-  const cardsBefore = getActiveRun()?.tasks.length;
   appState.runs = runs;
   followNewestPlan();
-  // New cards may be outside the view. Otherwise it stays where the user put it.
-  if (getActiveRun()?.tasks.length !== cardsBefore) setTimeout(fitCanvasView, 20);
   appState.isLoaded = true;
-}
-
-function flashIfChanged(card) {
-  if (isReducedMotion() || card.kind !== "task") return;
-  const before = appState.runs.flatMap((r) => r.tasks).find((t) => t.kind === "task" && t.id === card.id);
-  if (before === undefined || before.state === card.state) return;
-  appState.dissolvingTaskIds[card.id] = true;
-  setTimeout(() => {
-    delete appState.dissolvingTaskIds[card.id];
-    if (appState.screen === "work" && !appState.isPanning) renderScreen();
-  }, 320);
 }
 
 // One at a time; what arrives meanwhile leads to exactly one more. Resolves when all of it is on screen.
@@ -2503,21 +2186,38 @@ function refresh() {
   return refreshing;
 }
 
+// Every job that came into a project says a little more about what a step takes.
+let jobsJudged = -1;
+async function loadUsualStep() {
+  const merged = appState.runs.filter(({ plan }) => plan.final?.state === "merged").length;
+  if (merged === jobsJudged) return;
+  const reply = await api.get("/api/usual-step");
+  if (!reply.ok) return; // only a guess is missing; the next news asks again
+  jobsJudged = merged;
+  appState.usualStep = reply.data.usual;
+}
+
 async function refreshNow() {
   while (isRefreshWanted) {
     isRefreshWanted = false;
     await Promise.all([loadPlans(), loadAgents(), connectors.refresh()]);
   }
-  const { runs, allowance, chats, chat, chatProblem, approvalMode, agentsAtOnce } = appState;
+  void sendWaiting();
+  await loadUsualStep();
+  if (appState.screen === "decisions") void decisions.follow();
+  stepLog.follow();
+  const { runs, allowance, chats, chat, chatProblem, approvalMode, agentsAtOnce, autoPick } = appState;
   // The note is in here because it changes as time goes by.
   const { usage, hasUsageFailed } = appState;
   const note = [usage === null, hasUsageFailed, usageCards(usage ?? [], allowance?.pause)];
   const text = JSON.stringify([
-    ...[runs, allowance, note, chats, chat, chatProblem, approvalMode, agentsAtOnce],
+    appState.usualStep,
+    ...[runs, allowance, note, chats, chat, chatProblem, approvalMode, agentsAtOnce, autoPick],
     justChat.shown(),
   ]);
-  if (text === shownText || appState.isPanning) return;
+  if (text === shownText) return;
   shownText = text;
+  notices.follow(runs, chats);
   renderQuietly();
 }
 
@@ -2528,6 +2228,9 @@ function renderQuietly() {
   renderTopbar();
   renderAllowanceBar();
   if (appState.screen === "work") renderWorkspace();
+  if (appState.screen === "canvas") renderCanvas();
+  if (appState.screen === "office") renderOffice();
+  if (appState.screen === "decisions") renderDecisions();
   const upTo = document.getElementById("agents-up-to"); // only a text, on Home
   if (upTo !== null)
     Object.assign(upTo, { textContent: upToText(appState.agentsAtOnce), title: agentsWhy() });
@@ -2536,18 +2239,23 @@ function renderQuietly() {
   planWindow.follow();
   giveWindow.follow();
   paint();
-  syncPixelWaveCanvases();
 }
 
 function renderScreen() {
   if (appState.screen === "home") renderHomeScreen();
   else if (appState.screen === "talk") justChat.render();
+  else if (appState.screen === "canvas") renderCanvas();
+  else if (appState.screen === "office") renderOffice();
+  else if (appState.screen === "decisions") renderDecisions();
   else renderWorkspace();
   paint();
-  syncPixelWaveCanvases();
 }
 
 function renderAll() {
+  notices.look();
+  // The user is where it wanted to bring them.
+  if (appState.toastFor !== null && isNewsOpen(appState.toastFor))
+    Object.assign(appState, { toast: null, toastFor: null });
   dropStalePreview();
   setReducedMotion(appState.reducedMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   document.getElementById("app-shell").classList.toggle("reduced-motion", isReducedMotion());
@@ -2559,8 +2267,8 @@ function renderAll() {
   renderScreen();
 }
 
-function showToast(text) {
-  appState.toast = text;
+function showToast(text, about = null) {
+  Object.assign(appState, { toast: text, toastFor: about });
   renderToast();
   clearTimeout(appState.toastTimer);
   appState.toastTimer = setTimeout(
@@ -2577,7 +2285,7 @@ function toggleReducedMotion() {
   renderAll();
 }
 
-function showWork(chatId, runId) {
+function showWork(chatId, runId, screen = "work") {
   if (chatId !== appState.activeChatId) {
     appState.activeChatId = chatId;
     appState.chat = null;
@@ -2586,29 +2294,54 @@ function showWork(chatId, runId) {
   }
   appState.activeRunId = runId;
   appState.selectedTaskId = null;
-  navigate("work");
-  setTimeout(fitCanvasView, 20);
+  navigate(screen);
 }
 
 const openRun = (id) => showWork(null, id);
 
-function openChat(id) {
+// Brings the user to what a notification was about.
+function showNews({ chatId, runId, taskId }) {
+  closeModals();
+  Object.assign(appState, { toast: null, toastFor: null });
+  if (chatId === null) openRun(runId);
+  else if (chatId !== appState.activeChatId || !["work", "canvas"].includes(appState.screen))
+    openChat(chatId);
+  if (runId !== null && runId !== appState.activeRunId) appState.activeRunId = runId;
+  if (taskId !== null) {
+    if (appState.screen === "work") showBoard();
+    showTask(taskId);
+  }
+  renderAll();
+}
+
+// From the decisions to what one of them was about. An old plan is loaded only now.
+async function showDecided({ chatId, runId, taskId }) {
+  const hasChat = appState.chats.some(({ id }) => id === chatId);
+  if (!hasChat && findRun(runId) === undefined)
+    return showToast("This plan is so old that it cannot be opened here any more.");
+  showNews({ chatId: hasChat ? chatId : null, runId, taskId });
+  if (findRun(runId) !== undefined) return;
+  await refresh();
+  if (appState.activeRunId === runId && appState.selectedTaskId === taskId) showTask(taskId);
+}
+
+function openChat(id, screen = "work") {
   const planIds = appState.chats.find((c) => c.id === id)?.planIds ?? [];
   const planId = currentPlanId(planIds, appState.runs);
   followedPlanId = planIds.at(-1);
-  showWork(id, planId);
+  showWork(id, planId, screen);
   document.getElementById("chat-input")?.focus();
   void refresh();
 }
 
-// The Workspace button: back to what was open, or else to the newest work.
-function openWorkspace() {
-  if (appState.activeChatId !== null || getActiveRun()) {
-    return showWork(appState.activeChatId, appState.activeRunId);
-  }
-  const chat = appState.chats.at(0);
-  if (chat) return openChat(chat.id);
-  showWork(null, appState.runs.at(0)?.id ?? null);
+// The canvas shows the plan of what is open. With nothing open yet: what goes on, or else the newest plan.
+function openCanvas() {
+  const { chats, runs } = appState;
+  if (appState.activeChatId !== null || getActiveRun() !== undefined) return navigate("canvas");
+  const planned = chats.filter((chat) => !chat.archived && chatState(chat, runs) !== null);
+  const chat = planned.find((one) => !["Done", "Cancelled"].includes(chatState(one, runs))) ?? planned[0];
+  if (chat !== undefined) return openChat(chat.id, "canvas");
+  showWork(null, runsWithoutChat(chats, runs)[0]?.id ?? null, "canvas");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2633,9 +2366,20 @@ function openConnect() {
 // something the user has begun to write.
 async function offerConnect() {
   if (!(await connectors.wantsConnect())) return;
-  const isBusy = appState.commandOpen || appState.settingsOpen || appState.panel !== null;
+  const isBusy = welcome.isOpen() || appState.commandOpen || appState.settingsOpen || appState.panel !== null;
   const { activeElement: at } = document;
   if (!isBusy && !(at?.matches("input, textarea") && at.value !== "")) openConnect();
+}
+
+const welcome = createWelcome({
+  onClose: () => void (api !== null && offerConnect()),
+  onConnect: () => openConnect(),
+});
+
+function openKeys() {
+  closeModals();
+  Object.assign(appState, { settingsOpen: true, settingsPage: "keys" });
+  showModals();
 }
 
 function openCommands() {
@@ -2650,32 +2394,64 @@ function openCommands() {
   showModals();
 }
 
+// Pressing an open step closes it again.
 function selectTask(id) {
-  appState.selectedTaskId = id;
+  appState.selectedTaskId = id === appState.selectedTaskId ? null : id;
   renderScreen();
 }
 
-function zoomBy(step) {
-  appState.zoom = Number(Math.max(0.5, Math.min(1.5, appState.zoom + step)).toFixed(2));
-  applyCanvasTransform();
+function showTask(id) {
+  if (appState.selectedTaskId !== id) selectTask(id);
+  if (appState.screen === "canvas") showNode(id);
+  else showStep(id);
+}
+
+// On the canvas the details stand beside the card.
+function closeTask() {
+  const id = appState.selectedTaskId;
+  if (id === null) return;
+  selectTask(null);
+  focusNode(id);
+}
+
+function openSettings() {
+  closeModals();
+  const limits = appState.allowance?.limits;
+  appState.limits = limits ? { draft: draftOf(limits), problem: null, isSending: false } : null;
+  Object.assign(appState, { settingsOpen: true, settingsPage: "general" });
+  showModals();
+}
+
+function foldSidebar() {
+  appState.sidebarCollapsed = !appState.sidebarCollapsed;
+  renderAll();
 }
 
 const ACTIONS = new Map([
+  ["toggle-sidebar", () => foldSidebar()],
+  ["nav-home", () => navigate("home")],
+  ["nav-canvas", () => openCanvas()],
+  ["nav-office", () => navigate("office")],
+  ["nav-decisions", () => navigate("decisions")],
+  ...decisions.actions,
+  ...stepLog.actions,
+  ...report.actions,
+  ...officePage.actions,
+  ["go-needs", () => goToNeeds()],
+  ["canvas-zoom", (el) => changeZoom(el.dataset.how)],
+  ["close-task", () => closeTask()],
   [
-    "toggle-sidebar",
+    "show-list",
     () => {
-      appState.sidebarCollapsed = !appState.sidebarCollapsed;
-      renderAll();
+      showBoard();
+      navigate("work");
     },
   ],
-  ["nav-home", () => navigate("home")],
-  ["nav-canvas", () => openWorkspace()],
   [
     "set-layout",
     (el) => {
       appState.layout = el.dataset.layout;
       renderAll();
-      setTimeout(fitCanvasView, 20);
     },
   ],
   ["select-chat", (el) => openChat(el.dataset.id)],
@@ -2683,6 +2459,7 @@ const ACTIONS = new Map([
   ["chat-choice", (el) => void sendChat(el.dataset.text)],
   ["chat-op", (el) => chatOp(el.dataset)],
   ...composer.actions,
+  ...boxList.actions,
   ["chat-down", () => goDown()],
   ["chat-copy", (el) => void copyFrom(el)],
   ["chat-send", () => void sendDraft()],
@@ -2701,11 +2478,32 @@ const ACTIONS = new Map([
       paint();
     },
   ],
+  // What is typed already comes along.
+  [
+    "home-talk",
+    () => {
+      const text = appState.promptText;
+      setPrompt("");
+      composer.move("home", "new");
+      justChat.openNew(text);
+    },
+  ],
+  [
+    "chat-take-back",
+    () => {
+      giveBackWaiting(appState.activeChatId);
+      drawChat();
+      document.getElementById("chat-input").focus();
+    },
+  ],
   ["chat-stop", () => void chatRequest(() => api.send("POST", chatUrl("/stop")))],
+  ...notices.actions,
+  ["show-news", () => showNews(appState.toastFor)],
   ["open-team", chooseTeam],
   ["open-preview", (el) => openPreview(el.dataset.id)],
   ["close-preview", closePreview],
   ["open-change", openChange],
+  ...diffView.actions,
   ...justChat.actions,
   ["plan-edit", (el) => planWindow.act(el.dataset)],
   ["ask-lead", () => void askLead()],
@@ -2715,21 +2513,27 @@ const ACTIONS = new Map([
     ({ dataset: { name } }) => {
       setFloating(name, !isFloating(name));
       renderScreen();
-      setTimeout(fitCanvasView, 20);
     },
   ],
   ["open-talk", (el) => openPanel({ kind: "talk", runId: appState.activeRunId, talkKey: el.dataset.key })],
   [
     "use-starter",
     (el) => {
-      appState.promptText = getLook().starters.at(Number(el.dataset.starterIndex)) ?? "";
+      setPrompt(getLook().starters.at(Number(el.dataset.starterIndex)) ?? "");
       renderScreen();
       document.getElementById("goal-prompt")?.focus();
     },
   ],
   ["submit-goal", () => void submitGoal()],
-  ["select-task", (el) => selectTask(el.dataset.taskId)],
-  ["clear-selection", () => selectTask(null)],
+  [
+    "select-task",
+    (el) => {
+      // Who marks a text on the card wants to copy it, not to close the step.
+      const isMarking = el.tagName !== "BUTTON" && !document.getSelection().isCollapsed;
+      if (!isMarking) selectTask(el.dataset.taskId);
+    },
+  ],
+  ["show-task", (el) => showTask(el.dataset.taskId)],
   ["task-action", (el) => void taskAction(el.dataset.runId, el.dataset.taskId, el.dataset.op)],
   ["panel-action", (el) => void panelAction(el.dataset.op)],
   [
@@ -2743,28 +2547,18 @@ const ACTIONS = new Map([
   ["allowance-go-on", () => openPanel({ kind: "go-on" })],
   ["allowance-continue", () => void continueWork()],
   ["save-limits", () => void saveLimits()],
-  [
-    "canvas-filter",
-    (el) => {
-      appState.canvasFilter = el.dataset.filter;
-      renderScreen();
-    },
-  ],
-  ["zoom-in", () => zoomBy(0.1)],
-  ["zoom-out", () => zoomBy(-0.1)],
-  ["fit-view", () => fitCanvasView()],
   ["open-command", () => openCommands()],
+  ["open-settings", () => openSettings()],
+  ["open-connect", () => openConnect()],
+  ["open-keys", () => openKeys()],
   [
-    "open-settings",
+    "open-welcome",
     () => {
       closeModals();
-      const limits = appState.allowance?.limits;
-      appState.limits = limits ? { draft: draftOf(limits), problem: null, isSending: false } : null;
-      Object.assign(appState, { settingsOpen: true, settingsPage: "general" });
-      showModals();
+      welcome.open();
     },
   ],
-  ["open-connect", () => openConnect()],
+  ...Object.entries(welcome.actions),
   [
     "settings-page",
     ({ dataset: { page } }) => {
@@ -2776,6 +2570,7 @@ const ACTIONS = new Map([
   ],
   ...Object.entries(connectors.actions),
   ...Object.entries(projects.actions),
+  ...Object.entries(github.actions),
   [
     "run-command",
     (el) => {
@@ -2786,14 +2581,20 @@ const ACTIONS = new Map([
     },
   ],
   ["toggle-reduced-motion", () => toggleReducedMotion()],
+  [
+    "set-look",
+    (el) => {
+      chooseLook(el.dataset.choice);
+      renderAll();
+    },
+  ],
+  ["toggle-auto-pick", () => void toggleAutoPick()],
 ]);
 
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (el === null) {
-    const isEmptyCanvas =
-      e.target.closest("#canvas-viewport") && !e.target.closest('[data-canvas-hud="true"]');
-    if (isEmptyCanvas && appState.selectedTaskId !== null) selectTask(null);
+    if (appState.selectedTaskId !== null && e.target.closest(".board-scroll, .canvas-view")) selectTask(null);
     return;
   }
   // The second click of a double click must not close the window the first one opened, or press a button
@@ -2813,18 +2614,66 @@ for (const name of ["click", "auxclick"]) {
   });
 }
 
+// The sidebar is drawn again and again, so its box is listened to from here.
+document.addEventListener("input", (e) => {
+  if (e.target.id === "project-search") projects.search(e.target.value);
+});
+
+// To the next step or plan that waits for the user, in whichever chat it is.
+function goToNeeds() {
+  const all = newsOf(appState.runs, appState.chats).filter(({ taskId }) => taskId !== null);
+  if (all.length === 0) return showToast("Nothing needs you now.");
+  const at = all.findIndex(
+    ({ runId, taskId }) => runId === appState.activeRunId && taskId === appState.selectedTaskId,
+  );
+  showNews(all[(at + 1) % all.length]);
+}
+
+// The rows as they stand in the sidebar.
+function goBeside(step) {
+  const { needs, pinned, open } = sidebarGroups(shownInSidebar);
+  const rows = [...needs, ...pinned, ...open(shownInSidebar.chats)];
+  const ids = rows.filter(({ action }) => action === "select-chat").map(({ id }) => id);
+  const at = ids.indexOf(appState.activeChatId);
+  const next = ids[at < 0 ? 0 : at + step];
+  if (next !== undefined) openChat(next);
+}
+
+const SHORTCUT_ACTIONS = new Map([
+  ["search", () => (appState.commandOpen ? closeModals() : openCommands())],
+  ["keys", () => (isKeysOpen() ? closeModals() : openKeys())],
+  ["new", () => navigate("home")],
+  ["needs", goToNeeds],
+  ["before", () => goBeside(-1)],
+  ["after", () => goBeside(1)],
+  ["canvas", () => openCanvas()],
+  ["office", () => navigate("office")],
+  ["decisions", () => navigate("decisions")],
+  ["sidebar", () => foldSidebar()],
+]);
+const isKeysOpen = () => appState.settingsOpen && appState.settingsPage === "keys";
+
+// Stops the answer from where one writes.
+function stopFromBox(e) {
+  if (e.defaultPrevented || e.target.id !== "chat-input") return;
+  const stop = document.getElementById("chat-stop");
+  if (!stop.classList.contains("hidden")) stop.click();
+}
+
 document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+  if (welcome.isOpen()) return welcome.key(e);
+  const id = shortcutOf(e);
+  const isWindowOpen = appState.commandOpen || appState.settingsOpen || appState.panel !== null;
+  // A window can hold something half written: there only what opens another one works, as it always did.
+  if (id !== null && (!isWindowOpen || id === "search" || (id === "keys" && appState.panel === null))) {
     e.preventDefault();
-    if (appState.commandOpen) closeModals();
-    else openCommands();
+    SHORTCUT_ACTIONS.get(id)();
   } else if (e.key === "Escape" && (appState.commandOpen || appState.settingsOpen || appState.panel)) {
     e.preventDefault();
     closeWindow();
-  } else if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[data-node-card="true"]')) {
-    e.preventDefault(); // a card is no real button, so the keyboard needs this
-    selectTask(e.target.dataset.taskId);
-  }
+  } else if (e.key === "Escape" && appState.screen === "canvas") closeTask();
+  else if (e.key === "Escape" && appState.screen === "office") officePage.close();
+  else if (e.key === "Escape") stopFromBox(e);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -2832,12 +2681,30 @@ document.addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------------------------------------
 const LOST_AFTER_MS = 2000;
 
+// Once for each start of the app: a reload of the page does not say it again.
+async function sayPickedUp() {
+  const reply = await api.get("/api/pickup");
+  const text = reply.ok ? pickedUpText(reply.data) : null;
+  if (text === null || readTab("tessera-picked-up") === reply.data.id) return;
+  writeTab("tessera-picked-up", reply.data.id);
+  showToast(text);
+}
+
 async function start() {
-  initPixelGrid();
-  listenForDrags(() => appState.screen === "work" && fitCanvasView());
+  reloadOnNewLink();
+  followLook(renderAll);
+  listenForDrags(() => {});
+  narrow.addEventListener("change", () => {
+    appState.sidebarCollapsed = narrow.matches;
+    renderAll();
+  });
+  appState.sidebarCollapsed = narrow.matches;
   if (api === null) appState.homeProblem = OLD_LINK_TEXT;
   renderAll();
   if (api === null) return;
+  const isNew = welcome.isNew();
+  if (isNew) welcome.open();
+  const endOpening = isNew ? () => {} : showOpening();
   const [project, templates, agents] = await Promise.all(
     ["/api/project", "/api/templates", "/api/agents"].map((path) => api.get(path)),
   );
@@ -2846,20 +2713,19 @@ async function start() {
   if (agents.ok) appState.agents = agents.data;
   if (!templates.ok) appState.homeProblem = templates.error;
   renderAll();
-  void offerConnect();
+  endOpening();
+  if (!isNew) void offerConnect(); // else after the welcome
   void projects.look();
+  void sayPickedUp();
 
-  let timer;
   let lostTimer;
+  // Events come in bursts; one look a little later covers them.
+  const lookSoon = createPace(() => void refresh());
   followEvents(
     token,
-    () => {
-      // Events come in bursts; one look a little later covers them. The wait is not started anew by
-      // each event: with a busy agent the screen would then never be up to date.
-      timer ??= setTimeout(() => {
-        timer = undefined;
-        void refresh();
-      }, 250);
+    (events) => {
+      lookSoon(lookAgainIn(events));
+      officePage.askActivity();
     },
     (connection) => {
       if (connection === appState.connection) return;
@@ -2880,6 +2746,7 @@ async function start() {
   );
   // Commits the user makes in the project cause no event, so look again when they come back.
   window.addEventListener("focus", () => void refresh());
+  document.addEventListener("visibilitychange", officePage.askActivity);
   // Nor does the end of an allowance window.
   window.setInterval(() => document.hidden || void refresh(), 60_000);
 }

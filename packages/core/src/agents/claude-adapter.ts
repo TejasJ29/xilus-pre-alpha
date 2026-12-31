@@ -22,6 +22,9 @@ function checkInit(init: InitInfo | null): LimitsCheck {
   return problem === null ? { kind: "kept" } : { kind: "broken", reason: problem };
 }
 
+// Only these agents use the user's Claude allowance. Those of other companies have one of their own.
+export const usesClaudeAllowance = ({ id }: Pick<AgentAdapter, "id">) => id === "claude";
+
 export const claudeAdapter: AgentAdapter = {
   id: "claude",
   name: "Claude Code",

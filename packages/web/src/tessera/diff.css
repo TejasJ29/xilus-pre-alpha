@@ -1,0 +1,339 @@
+/* The change of a step (diff-view.js). One file below the other, a long line goes on below itself, so
+   nothing hides beyond the edge. The rules are in DESIGN.md. */
+
+.diffs {
+  container-type: inline-size;
+  margin-top: 8px;
+}
+.diff-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.diff-files {
+  min-width: 0;
+}
+.diff-index {
+  min-width: 0;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.diff-go,
+.diff-fold {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--color-bright);
+}
+.diff-go {
+  padding: 4px 8px;
+  border-radius: var(--radius-ctl);
+  &:hover {
+    background: var(--color-lift);
+  }
+}
+.diff-path {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.diff-dir {
+  color: var(--color-faint);
+}
+.diff-tag {
+  flex-shrink: 0;
+  font-family: "Inter", sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-soft);
+  &.is-cut {
+    color: var(--color-amber);
+  }
+}
+.diff-counts {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.diff-plus {
+  color: var(--color-mint);
+}
+.diff-minus {
+  color: var(--color-rose);
+}
+
+.diff-file {
+  --diff-gutter: calc(var(--diff-digits, 3ch) + 10px);
+  scroll-margin-top: 6px;
+  & + & {
+    margin-top: 18px;
+  }
+}
+/* Below the soft edge of the window's top. */
+.diff-head {
+  position: sticky;
+  top: 5px;
+  z-index: 2;
+  background: var(--color-raised);
+  /* No line peeps through above it. */
+  box-shadow: 0 -6px 0 var(--color-raised);
+}
+.diff-fold {
+  padding: 6px 2px;
+  font-weight: 500;
+}
+.diff-mark {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--color-faint);
+  transition: rotate 160ms var(--ease-out);
+}
+[aria-expanded="true"] > .diff-mark {
+  rotate: 90deg;
+}
+.reduced-motion ~ * .diff-mark {
+  transition: none;
+}
+.diff-fact {
+  margin: 0 0 6px 24px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--color-body);
+}
+.diff-more {
+  width: 100%;
+  padding: 9px;
+  border-radius: 9px;
+  background: var(--color-surface);
+  font-size: 12px;
+  color: var(--color-iris-text);
+  &:hover {
+    background: var(--color-lift);
+  }
+}
+
+.diff-lines {
+  overflow: clip;
+  padding: 6px 0;
+  border-radius: 9px;
+  background: var(--color-surface);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  tab-size: 4;
+}
+.diff-line {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--diff-gutter) var(--diff-gutter) 2.5ch minmax(0, 1fr);
+  color: var(--color-body);
+  /* The sign is drawn, not written: copied code comes without it. */
+  &::after {
+    grid-area: 1 / 3;
+    text-align: center;
+    user-select: none;
+  }
+  &.is-add {
+    background: var(--wash-mint);
+    &::after {
+      content: "+";
+      color: var(--color-mint);
+    }
+  }
+  &.is-del {
+    background: var(--wash-rose);
+    &::after {
+      content: "−";
+      color: var(--color-rose);
+    }
+  }
+}
+.diff-no {
+  grid-row: 1;
+  padding-right: 4px;
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-faint);
+  &::before {
+    content: attr(data-n);
+  }
+}
+.diff-code {
+  grid-area: 1 / 4;
+  min-width: 0;
+  min-height: 1.65em;
+  padding-right: 10px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The whole gutter is the button; its "+" shows at the line that is pointed at. */
+.diff-add {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(var(--diff-gutter) * 2 + 2.5ch);
+  &::after {
+    content: "+";
+    position: absolute;
+    top: 1px;
+    right: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: var(--color-iris-fill);
+    font:
+      500 14px/17px "Inter",
+      sans-serif;
+    color: var(--color-on-iris);
+    opacity: 0;
+  }
+  /* Inside the line, where nothing cuts the page's ring off. That ring is outside all layers. */
+  &:focus-visible {
+    outline-offset: -2px !important;
+  }
+  &:focus-visible::after,
+  .diff-line:hover > &::after {
+    opacity: 1;
+  }
+}
+.diff-hunk {
+  margin: 6px 0 2px;
+  padding: 3px 12px 0;
+  border-top: 1px solid var(--color-line);
+  overflow-wrap: anywhere;
+  color: var(--color-faint);
+  &:first-child {
+    margin-top: -6px;
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+.diff-say {
+  padding: 2px 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  &.is-aside {
+    font-family: "Inter", sans-serif;
+    color: var(--color-faint);
+  }
+  &.is-other {
+    color: var(--color-body);
+  }
+  &.is-missing {
+    color: var(--color-amber);
+  }
+}
+
+/* ---- Notes on lines */
+/* Selecting code to copy it takes the code only. */
+.diff-add,
+.diff-box,
+.diff-note {
+  user-select: none;
+}
+.diff-box textarea {
+  user-select: text;
+}
+.diff-box,
+.diff-note {
+  margin: 4px 10px 6px;
+  font-family: "Inter", sans-serif;
+}
+.diff-box-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--color-faint);
+  > span {
+    flex: 1 1 200px;
+  }
+}
+.diff-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 4px 6px;
+  padding: 4px 4px 4px 11px;
+  border-left: 2px solid var(--color-iris);
+  border-radius: 0 7px 7px 0;
+  background: var(--color-lift);
+  > p {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: 3px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--color-bright);
+  }
+}
+.diff-note-do {
+  display: flex;
+  gap: 2px;
+}
+.diff-where {
+  flex-basis: 100%;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--color-faint);
+}
+.diff-lost {
+  margin-bottom: 14px;
+  > .diff-fact {
+    margin-left: 0;
+  }
+  > .diff-note {
+    margin-inline: 0;
+  }
+}
+.diff-problem {
+  align-self: center;
+  max-width: 34ch;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-rose);
+  &:empty {
+    display: none;
+  }
+}
+
+/* A finger cannot point without pressing, so the "+" is there before. */
+@media (hover: none) {
+  .diff-add::after {
+    opacity: 0.4;
+  }
+}
+
+/* Wide enough for the files to stand beside the change. */
+@container (min-width: 740px) {
+  .diff-cols:has(> .diff-index) {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .diff-index {
+    position: sticky;
+    top: 5px;
+    max-height: 60vh;
+    align-self: start;
+  }
+  .diff-index .diff-go {
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+  .diff-index .diff-path {
+    flex-basis: 100%;
+  }
+}

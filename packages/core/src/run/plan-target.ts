@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Database } from "../storage/db.ts";
 import { planMerges } from "../storage/tasks.ts";
+import { addedCheck } from "./basic-check.ts";
 import { filesBetween, mergeBases, planGit, readBranch, readRef, type PlanRepo } from "./plan-branch.ts";
 
 export type Target = { ok: true; branch: "main" | "master"; tip: string } | { ok: false; reason: string };
@@ -113,7 +114,11 @@ export function lastMove(repo: PlanRepo, branch: "main" | "master"): string {
 
 // Every file a task of this plan changed.
 export function ownFiles(db: Database, repo: PlanRepo, planId: string): string[] {
-  const files = planMerges(db, planId).flatMap((m) => filesBetween(repo, m.baseCommit, m.commit));
+  const merges = planMerges(db, planId);
+  const added = addedCheck(db, planId);
+  // The check the app added is the plan's own change too.
+  const basic = added !== null && merges.length > 0 ? ["package.json"] : [];
+  const files = [...basic, ...merges.flatMap((m) => filesBetween(repo, m.baseCommit, m.commit))];
   return [...new Set(files)].sort();
 }
 
@@ -122,7 +127,10 @@ export function ownFiles(db: Database, repo: PlanRepo, planId: string): string[]
 export function broughtAlong(db: Database, repo: PlanRepo, planId: string, mainTip: string): string[] {
   const merges = planMerges(db, planId);
   const own = new Set(merges.map((m) => m.mergeCommit));
-  const starts = [...new Set(merges.map((m) => m.baseCommit))].filter((commit) => !own.has(commit));
+  const added = addedCheck(db, planId);
+  // A step that began at the app's own commit brought along what was before that commit.
+  const startOf = (commit: string) => (commit === added?.commit ? added.base : commit);
+  const starts = [...new Set(merges.map((m) => startOf(m.baseCommit)))].filter((commit) => !own.has(commit));
   const files = starts.flatMap((start) => {
     const [base] = mergeBases(repo, mainTip, start);
     return base === undefined || base === start ? [] : filesBetween(repo, base, start);
